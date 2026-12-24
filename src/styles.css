@@ -631,3 +631,46 @@ body.mobile .desktop-only {
     background: color-mix(in srgb, var(--highlight) 40%, transparent);
   }
 }
+
+/* Sync settings */
+.sync-fields {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+}
+
+.sync-fields legend {
+  font-weight: 600;
+  padding: 0 4px;
+}
+
+.sync-fields p {
+  margin: 0;
+}
+
+.row-inline {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.row-inline input {
+  flex: 1;
+  min-width: 0;
+}
+
+#settings-dialog form {
+  max-height: calc(100vh - 40px);
+  overflow-y: auto;
+}
+
+#library-sync {
+  margin-left: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

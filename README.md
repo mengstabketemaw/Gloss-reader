@@ -25,6 +25,8 @@ tab, pick the latest **Build** run, and download:
 - Search inside a book, with every match listed by chapter.
 - Remembers where you stopped in each book.
 - On Android, the back button closes a panel, then returns to the library.
+- Sync: your place in each book and your notes stay the same on your PC and
+  phone, through your own Supabase project (see Sync below).
 - Explain: select text and tap **Explain** (or press `E`). The explanation
   streams into a side panel on desktop and a bottom sheet on a phone.
   - Follow-up questions about the same passage.
@@ -68,6 +70,35 @@ On a desktop you can skip the key in Settings and sign in instead:
 ```bash
 ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
 ```
+
+## Sync between your PC and phone
+
+Gloss syncs reading positions and notes (not the book files) through a
+Supabase project you own. A free project is enough, and you can use one you
+already have.
+
+1. In Supabase, open your project's **SQL Editor**, paste the contents of
+   [`supabase/gloss_sync.sql`](supabase/gloss_sync.sql) and run it. It adds one
+   table and two functions, and changes nothing else.
+2. In **Project Settings → API**, copy the **Project URL** and the **anon
+   public** key.
+3. On your PC, open Gloss's **Settings → Sync between devices**, paste the URL
+   and key, tap **New code**, and save. Note the code.
+4. On your phone, enter the same URL, key and code.
+
+Add the same book file on both devices: books are matched by their contents,
+so a position or note shows up once that book is in the library. Gloss syncs
+when it starts, when you open or close a book, after you save or delete a
+note, a little after you turn pages, and every few minutes.
+
+Good to know:
+
+- Only a hash of the sync code is sent, and the table can't be read with the
+  anon key directly: the app goes through the two functions, which only return
+  rows for that hash. Anyone with your sync code, URL and key could read your
+  notes, so keep the code private.
+- Notes are stored as plain text in your Supabase project.
+- When the same thing changes on both devices, the most recent change wins.
 
 ## Run it on Arch Linux
 
@@ -122,6 +153,8 @@ src-tauri/src/
   library.rs              book storage, progress and notes
   settings.rs             settings and the API key
   explain.rs              the Claude request and streaming
+  sync.rs                 syncing positions and notes through Supabase
+supabase/gloss_sync.sql   the table and functions sync needs
 tests/e2e/                end-to-end test with a mock API
 ```
 
@@ -133,6 +166,7 @@ Book rendering uses [foliate-js](https://github.com/johnfactotum/foliate-js)
 ```bash
 cd src-tauri && cargo test          # unit tests
 tests/e2e/run.sh                    # drives the real app (needs xvfb, webkit2gtk-driver, tauri-driver)
+tests/e2e/run_sync.sh               # two devices syncing through a mock Supabase (after run.sh)
 ```
 
 The end-to-end test imports a sample EPUB and PDF, selects text, and checks the
@@ -144,5 +178,4 @@ against a local mock of the Claude API.
 
 - Search and note highlights for PDFs (they work for the other formats).
 - A signed release APK (needs a keystore; see below).
-- Sync of progress and notes between PC and phone.
 - An optional small Go server that holds the API key, so phones don't need one.

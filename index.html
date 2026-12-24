@@ -11,6 +11,7 @@
     <section id="library" class="screen">
       <header class="bar">
         <h1 class="brand">Gloss</h1>
+        <span id="library-sync" class="muted small"></span>
         <div class="spacer"></div>
         <button id="add-book" class="primary">Add book</button>
         <button id="library-settings" class="icon" title="Settings" aria-label="Settings">⚙</button>
@@ -140,6 +141,32 @@
           The key is saved only on this device, in Gloss's settings file. Each
           explanation is billed to your Anthropic account.
         </p>
+        <fieldset class="sync-fields">
+          <legend>Sync between devices</legend>
+          <p class="muted small">
+            Keeps your place and notes the same on your PC and phone, through
+            your own Supabase project. Use the same three values on each device.
+          </p>
+          <label>
+            Supabase project URL
+            <input id="sync-url" type="url" autocomplete="off" placeholder="https://xxxx.supabase.co" />
+          </label>
+          <label>
+            Supabase anon key
+            <input id="sync-key" type="password" autocomplete="off" placeholder="eyJ…" />
+          </label>
+          <label>
+            Sync code
+            <span class="row-inline">
+              <input id="sync-code" type="text" autocomplete="off" spellcheck="false" placeholder="Same code on every device" />
+              <button id="new-sync-code" type="button">New code</button>
+            </span>
+          </label>
+          <div class="row-inline">
+            <button id="sync-now" type="button">Sync now</button>
+            <span id="sync-status" class="muted small"></span>
+          </div>
+        </fieldset>
         <div class="dialog-actions">
           <button id="clear-key" type="button" class="link">Remove key</button>
           <div class="spacer"></div>

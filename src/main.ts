@@ -139,21 +139,34 @@ async function openSettings() {
   $<HTMLInputElement>("#language").value = s?.language ?? "English";
   $<HTMLInputElement>("#model").value = s?.model ?? "";
   $<HTMLSelectElement>("#effort").value = s?.effort ?? "low";
+  $<HTMLInputElement>("#sync-url").value = s?.syncUrl ?? "";
+  const syncKey = $<HTMLInputElement>("#sync-key");
+  syncKey.value = "";
+  syncKey.placeholder = s?.hasSyncKey ? "Saved. Type to replace." : "eyJ…";
+  $<HTMLInputElement>("#sync-code").value = s?.syncCode ?? "";
+  showSyncStatus();
   $<HTMLDialogElement>("#settings-dialog").showModal();
 }
 
-async function storeSettings(apiKey: string | null) {
+async function storeSettings(apiKey: string | null, quiet = false) {
+  const syncKey = $<HTMLInputElement>("#sync-key").value.trim();
   try {
     settings = await api.saveSettings({
       apiKey,
       model: $<HTMLInputElement>("#model").value,
       effort: $<HTMLSelectElement>("#effort").value,
       language: $<HTMLInputElement>("#language").value,
+      syncUrl: $<HTMLInputElement>("#sync-url").value,
+      syncKey: syncKey ? syncKey : null,
+      syncCode: $<HTMLInputElement>("#sync-code").value,
     });
     $("#key-banner").hidden = settings.hasApiKey;
-    toast("Settings saved");
+    if (!quiet) toast("Settings saved");
+    if (settings.syncReady) scheduleSync(0);
+    return true;
   } catch (e) {
-    toast(`Couldn't save settings: ${errorText(e)}`);
+    toast(`Couldn't save settings: ${errorText(e)}`, 6000);
+    return false;
   }
 }
 
@@ -172,6 +185,138 @@ $("#clear-key").addEventListener("click", async () => {
 for (const id of ["#library-settings", "#reader-settings", "#banner-settings"]) {
   $(id).addEventListener("click", () => void openSettings());
 }
+
+// ---------- sync ----------
+
+const syncState: { running: boolean; again: boolean; timer?: number; lastAt: number; lastError: string } = {
+  running: false,
+  again: false,
+  lastAt: Number(localStorage.getItem("lastSyncAt")) || 0,
+  lastError: "",
+};
+
+function agoText(ms: number) {
+  const mins = Math.round((Date.now() - ms) / 60000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins} min ago`;
+  const hours = Math.round(mins / 60);
+  if (hours < 24) return `${hours} h ago`;
+  return new Date(ms).toLocaleDateString();
+}
+
+function showSyncStatus() {
+  const ready = settings?.syncReady;
+  const text = !ready
+    ? ""
+    : syncState.running
+      ? "Syncing…"
+      : syncState.lastError
+        ? "Sync failed"
+        : syncState.lastAt
+          ? `Synced ${agoText(syncState.lastAt)}`
+          : "";
+  $("#library-sync").textContent = text;
+  $("#library-sync").title = syncState.lastError;
+  $("#sync-status").textContent = !ready
+    ? "Not set up"
+    : syncState.lastError || (syncState.lastAt ? `Last synced ${agoText(syncState.lastAt)}` : "Not synced yet");
+}
+
+/** Syncs now. Returns true if anything on this device changed. */
+async function syncNow(manual = false): Promise<boolean> {
+  if (!settings?.syncReady) return false;
+  if (syncState.running) {
+    // Something changed while a sync was under way: sync again after it.
+    syncState.again = true;
+    return false;
+  }
+  syncState.running = true;
+  showSyncStatus();
+  try {
+    const result = await api.syncNow();
+    syncState.lastAt = result.at;
+    syncState.lastError = "";
+    localStorage.setItem("lastSyncAt", String(result.at));
+    if (manual) {
+      toast(
+        result.received || result.sent
+          ? `Synced: ${result.received} change${result.received === 1 ? "" : "s"} received, ${result.sent} sent`
+          : "Everything is already in sync",
+      );
+    }
+    return result.received > 0;
+  } catch (e) {
+    syncState.lastError = errorText(e);
+    if (manual) toast(syncState.lastError, 6000);
+    return false;
+  } finally {
+    syncState.running = false;
+    showSyncStatus();
+    if (syncState.again) {
+      syncState.again = false;
+      scheduleSync(500);
+    }
+  }
+}
+
+/**
+ * Syncs a little later, folding several quick changes into one sync. An
+ * earlier sync that is already planned is kept, so a note saved now isn't
+ * held back by a page turn's slower schedule.
+ */
+let syncDueAt = 0;
+function scheduleSync(delay = 2000) {
+  const due = Date.now() + delay;
+  if (syncState.timer !== undefined && syncDueAt <= due) return;
+  clearTimeout(syncState.timer);
+  syncDueAt = due;
+  syncState.timer = window.setTimeout(async () => {
+    syncState.timer = undefined;
+    const changed = await syncNow();
+    if (changed && !$("#library").hidden) void renderLibrary();
+  }, delay);
+}
+
+function cancelScheduledSync() {
+  clearTimeout(syncState.timer);
+  syncState.timer = undefined;
+}
+
+/** Waits for a sync, but not for long, so opening a book never hangs offline. */
+const syncBriefly = (ms = 4000) =>
+  Promise.race([syncNow(), new Promise<boolean>((r) => setTimeout(() => r(false), ms))]);
+
+$("#new-sync-code").addEventListener("click", async () => {
+  const input = $<HTMLInputElement>("#sync-code");
+  if (input.value.trim()) {
+    const ok = await ask(
+      "Make a new sync code? Your other devices will need the new code too, and notes saved under the old code won't come along.",
+      { title: "New sync code", kind: "warning" },
+    );
+    if (!ok) return;
+  }
+  input.value = await api.newSyncCode();
+});
+
+$("#sync-now").addEventListener("click", async () => {
+  const key = $<HTMLInputElement>("#api-key").value.trim();
+  if (!(await storeSettings(key ? key : null, true))) return;
+  if (!settings?.syncReady) {
+    $("#sync-status").textContent = "Fill in all three fields first.";
+    return;
+  }
+  cancelScheduledSync();
+  const changed = await syncNow(true);
+  if (changed) void renderLibrary();
+});
+
+setInterval(() => {
+  if (document.visibilityState === "visible") scheduleSync(0);
+  else showSyncStatus();
+}, 3 * 60 * 1000);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") scheduleSync(500);
+});
 
 // ---------- library ----------
 
@@ -200,6 +345,14 @@ async function showLibrary() {
   void catchBackButton(false);
   $("#reader").hidden = true;
   $("#library").hidden = false;
+  await renderLibrary();
+  scheduleSync(1000);
+}
+
+const liveNotes = (notes: Note[]) => notes.filter((n) => !n.deleted);
+
+async function renderLibrary() {
+  showSyncStatus();
   let books: BookEntry[] = [];
   try {
     books = await api.listBooks();
@@ -220,7 +373,7 @@ async function showLibrary() {
       </div>
       <div class="book-meta">
         <div class="title" title="${escapeHTML(book.title)}">${escapeHTML(book.title)}</div>
-        <div class="muted">${Math.round(book.progress * 100)}%${book.notes.length ? ` · ${book.notes.length} note${book.notes.length > 1 ? "s" : ""}` : ""}</div>
+        <div class="muted">${Math.round(book.progress * 100)}%${liveNotes(book.notes).length ? ` · ${liveNotes(book.notes).length} note${liveNotes(book.notes).length > 1 ? "s" : ""}` : ""}</div>
       </div>
       <div class="progress-bar"><div style="width:${book.progress * 100}%"></div></div>
       <button class="remove" title="Remove from library" aria-label="Remove">✕</button>`;
@@ -249,7 +402,7 @@ async function showLibrary() {
       });
       if (!ok) return;
       await api.removeBook(book.id);
-      void showLibrary();
+      void renderLibrary();
     });
     grid.append(card);
   }
@@ -377,7 +530,7 @@ async function sectionOf(cfi: string): Promise<number> {
 async function showNoteHighlights(notes: Note[]) {
   reader.notes = [];
   for (const note of notes) {
-    if (!note.cfi) continue;
+    if (!note.cfi || note.deleted) continue;
     reader.notes.push({ note, index: await sectionOf(note.cfi) });
   }
 }
@@ -406,6 +559,8 @@ function closeReader() {
 
 async function openBook(id: string) {
   closeReader();
+  cancelScheduledSync();
+  await syncBriefly();
   let entry: BookEntry;
   let file: File;
   try {
@@ -505,6 +660,7 @@ function onRelocate(e: CustomEvent<{ fraction: number; cfi: string; tocItem?: { 
   clearTimeout(reader.saveTimer);
   reader.saveTimer = window.setTimeout(() => {
     void api.saveProgress(entry.id, cfi, fraction ?? 0).catch(console.error);
+    scheduleSync(30000);
   }, 800);
 }
 
@@ -644,11 +800,12 @@ async function renderNotes() {
   if (!reader.entry) return;
   const entry = await api.getBook(reader.entry.id);
   reader.entry = entry;
-  if (!entry.notes.length) {
+  const notes = liveNotes(entry.notes);
+  if (!notes.length) {
     box.innerHTML = `<p class="muted" style="padding:0 16px">No notes yet. Explain a passage, then save it as a note.</p>`;
     return;
   }
-  for (const note of [...entry.notes].reverse()) {
+  for (const note of [...notes].reverse()) {
     const el = document.createElement("div");
     el.className = "note";
     if (note.cfi) el.dataset.cfi = note.cfi;
@@ -668,6 +825,7 @@ async function renderNotes() {
       if (note.cfi) void reader.view?.deleteAnnotation({ value: note.cfi });
       reader.notes = reader.notes.filter((n) => n.note.id !== note.id);
       void renderNotes();
+      scheduleSync();
     });
     box.append(el);
   }
@@ -843,6 +1001,7 @@ $("#save-note").addEventListener("click", async () => {
       void reader.view.addAnnotation({ value: note.cfi });
     }
     toast("Saved to notes");
+    scheduleSync();
     $<HTMLButtonElement>("#save-note").disabled = true;
   } catch (e) {
     toast(`Couldn't save the note: ${errorText(e)}`);
@@ -915,5 +1074,4 @@ async function runSearch(query: string) {
 // ---------- start ----------
 
 applyLook();
-void refreshSettings();
-void showLibrary();
+void refreshSettings().then(() => showLibrary());

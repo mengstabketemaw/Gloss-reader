@@ -8,6 +8,8 @@ export interface Note {
   cfi: string | null;
   chapter: string | null;
   createdAt: number;
+  updatedAt: number;
+  deleted: boolean;
 }
 
 export interface BookEntry {
@@ -21,6 +23,7 @@ export interface BookEntry {
   progress: number;
   notes: Note[];
   hasCover: boolean;
+  progressUpdatedAt: number;
 }
 
 export interface Settings {
@@ -29,6 +32,16 @@ export interface Settings {
   model: string;
   effort: string;
   language: string;
+  syncUrl: string;
+  hasSyncKey: boolean;
+  syncCode: string;
+  syncReady: boolean;
+}
+
+export interface SyncResult {
+  received: number;
+  sent: number;
+  at: number;
 }
 
 export interface Turn {
@@ -94,7 +107,14 @@ export const saveSettings = (update: {
   model: string;
   effort: string;
   language: string;
+  syncUrl?: string | null;
+  syncKey?: string | null;
+  syncCode?: string | null;
 }) => invoke<Settings>("save_settings", { update });
+
+export const syncNow = () => invoke<SyncResult>("sync_now");
+
+export const newSyncCode = () => invoke<string>("new_sync_code");
 
 /** Streams an explanation; `onEvent` gets each piece as it arrives. */
 export function explain(request: ExplainRequest, onEvent: (e: ExplainEvent) => void) {

@@ -22,6 +22,18 @@ pub struct Note {
     pub cfi: Option<String>,
     pub chapter: Option<String>,
     pub created_at: u64,
+    /// When the note last changed, for syncing. 0 in older libraries.
+    #[serde(default)]
+    pub updated_at: u64,
+    /// A deleted note is kept as a tombstone so the deletion can sync.
+    #[serde(default)]
+    pub deleted: bool,
+}
+
+impl Note {
+    pub fn changed_at(&self) -> u64 {
+        self.updated_at.max(self.created_at)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -39,10 +51,26 @@ pub struct BookEntry {
     pub notes: Vec<Note>,
     #[serde(default)]
     pub has_cover: bool,
+    /// When the reading position last changed, for syncing.
+    #[serde(default)]
+    pub progress_updated_at: u64,
 }
 
 #[derive(Default)]
 pub struct Library(pub Mutex<()>);
+
+/// A short random id, unique enough for notes made on different devices.
+pub fn new_id(seed: &str) -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let mut h = Sha256::new();
+    h.update(nanos.to_le_bytes());
+    h.update(std::process::id().to_le_bytes());
+    h.update(seed.as_bytes());
+    hex::encode(&h.finalize()[..8])
+}
 
 pub fn now_ms() -> u64 {
     SystemTime::now()
@@ -79,7 +107,7 @@ fn save(app: &AppHandle, books: &[BookEntry]) -> Result<(), String> {
 }
 
 /// Runs `f` on the library under the lock and saves the result.
-fn update<T>(
+pub(crate) fn update<T>(
     app: &AppHandle,
     lib: &Library,
     f: impl FnOnce(&mut Vec<BookEntry>) -> Result<T, String>,
@@ -162,6 +190,7 @@ fn import_bytes(
             progress: 0.0,
             notes: Vec::new(),
             has_cover: false,
+            progress_updated_at: 0,
         };
         books.push(entry.clone());
         Ok(entry)
@@ -264,6 +293,9 @@ pub fn save_progress(
 ) -> Result<(), String> {
     update(&app, &lib, |books| {
         if let Some(b) = books.iter_mut().find(|b| b.id == id) {
+            if b.location.as_deref() != Some(location.as_str()) {
+                b.progress_updated_at = now_ms();
+            }
             b.location = Some(location);
             b.progress = progress.clamp(0.0, 1.0);
         }
@@ -294,12 +326,14 @@ pub fn add_note(
             .ok_or("Book not found")?;
         let created_at = now_ms();
         let note = Note {
-            id: format!("{created_at:x}"),
+            id: new_id(&note.selection),
             selection: note.selection,
             explanation: note.explanation,
             cfi: note.cfi,
             chapter: note.chapter,
             created_at,
+            updated_at: created_at,
+            deleted: false,
         };
         book.notes.push(note.clone());
         Ok(note)
@@ -315,7 +349,12 @@ pub fn delete_note(
 ) -> Result<(), String> {
     update(&app, &lib, |books| {
         if let Some(b) = books.iter_mut().find(|b| b.id == id) {
-            b.notes.retain(|n| n.id != note_id);
+            if let Some(n) = b.notes.iter_mut().find(|n| n.id == note_id) {
+                n.deleted = true;
+                n.updated_at = now_ms();
+                n.explanation.clear();
+                n.selection.clear();
+            }
         }
         Ok(())
     })

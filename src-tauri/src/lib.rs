@@ -1,6 +1,7 @@
 mod explain;
 mod library;
 mod settings;
+mod sync;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -25,6 +26,8 @@ pub fn run() {
             settings::get_settings,
             settings::save_settings,
             explain::explain,
+            sync::sync_now,
+            sync::new_sync_code,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Gloss Reader");

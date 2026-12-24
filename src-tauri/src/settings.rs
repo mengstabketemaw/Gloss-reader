@@ -17,6 +17,19 @@ pub struct Settings {
     pub effort: String,
     /// The language explanations are written in.
     pub language: String,
+    /// Sync: the Supabase project's URL and anon (public) key.
+    pub sync_url: String,
+    pub sync_key: String,
+    /// Sync: a secret code shared by your devices. Only its hash is sent.
+    pub sync_code: String,
+}
+
+impl Settings {
+    pub fn sync_ready(&self) -> bool {
+        !self.sync_url.trim().is_empty()
+            && !self.sync_key.trim().is_empty()
+            && self.sync_code.trim().len() >= 12
+    }
 }
 
 impl Default for Settings {
@@ -26,6 +39,9 @@ impl Default for Settings {
             model: DEFAULT_MODEL.into(),
             effort: "low".into(),
             language: "English".into(),
+            sync_url: String::new(),
+            sync_key: String::new(),
+            sync_code: String::new(),
         }
     }
 }
@@ -39,6 +55,10 @@ pub struct PublicSettings {
     pub model: String,
     pub effort: String,
     pub language: String,
+    pub sync_url: String,
+    pub has_sync_key: bool,
+    pub sync_code: String,
+    pub sync_ready: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -49,6 +69,13 @@ pub struct SettingsUpdate {
     pub model: String,
     pub effort: String,
     pub language: String,
+    /// For each sync field, `None` keeps the stored value.
+    #[serde(default)]
+    pub sync_url: Option<String>,
+    #[serde(default)]
+    pub sync_key: Option<String>,
+    #[serde(default)]
+    pub sync_code: Option<String>,
 }
 
 fn path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -91,6 +118,10 @@ fn public(s: &Settings) -> PublicSettings {
         model: s.model.clone(),
         effort: s.effort.clone(),
         language: s.language.clone(),
+        sync_url: s.sync_url.clone(),
+        has_sync_key: !s.sync_key.trim().is_empty(),
+        sync_code: s.sync_code.clone(),
+        sync_ready: s.sync_ready(),
     }
 }
 
@@ -119,6 +150,23 @@ pub fn save_settings(app: AppHandle, update: SettingsUpdate) -> Result<PublicSet
     } else {
         update.language.trim().to_string()
     };
+    if let Some(url) = update.sync_url {
+        let url = url.trim().trim_end_matches('/').to_string();
+        if !url.is_empty() && !url.starts_with("https://") && !url.starts_with("http://127.0.0.1") {
+            return Err("The Supabase URL should start with https://".into());
+        }
+        s.sync_url = url;
+    }
+    if let Some(key) = update.sync_key {
+        s.sync_key = key.trim().to_string();
+    }
+    if let Some(code) = update.sync_code {
+        let code = code.trim().to_string();
+        if !code.is_empty() && code.len() < 12 {
+            return Err("The sync code should be at least 12 characters".into());
+        }
+        s.sync_code = code;
+    }
     store(&app, &s)?;
     Ok(public(&s))
 }
