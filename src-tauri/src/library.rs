@@ -1,0 +1,351 @@
+//! The book library: imported books are copied into the app's data folder,
+//! so they can be reopened later on any platform (Android content URIs
+//! stop working after the app closes).
+
+use std::{
+    fs,
+    path::PathBuf,
+    sync::Mutex,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tauri::{ipc::Request, AppHandle, Manager, State};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Note {
+    pub id: String,
+    pub selection: String,
+    pub explanation: String,
+    pub cfi: Option<String>,
+    pub chapter: Option<String>,
+    pub created_at: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookEntry {
+    pub id: String,
+    pub file_name: String,
+    pub title: String,
+    pub author: String,
+    pub added_at: u64,
+    pub last_opened: u64,
+    pub location: Option<String>,
+    pub progress: f64,
+    #[serde(default)]
+    pub notes: Vec<Note>,
+}
+
+#[derive(Default)]
+pub struct Library(pub Mutex<()>);
+
+pub fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    fs::create_dir_all(dir.join("books")).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
+fn index_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(data_dir(app)?.join("library.json"))
+}
+
+fn load(app: &AppHandle) -> Result<Vec<BookEntry>, String> {
+    let path = index_path(app)?;
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    serde_json::from_str(&text).map_err(|e| e.to_string())
+}
+
+fn save(app: &AppHandle, books: &[BookEntry]) -> Result<(), String> {
+    let path = index_path(app)?;
+    let tmp = path.with_extension("json.tmp");
+    let text = serde_json::to_string_pretty(books).map_err(|e| e.to_string())?;
+    fs::write(&tmp, text).map_err(|e| e.to_string())?;
+    fs::rename(tmp, path).map_err(|e| e.to_string())
+}
+
+/// Runs `f` on the library under the lock and saves the result.
+fn update<T>(
+    app: &AppHandle,
+    lib: &Library,
+    f: impl FnOnce(&mut Vec<BookEntry>) -> Result<T, String>,
+) -> Result<T, String> {
+    let _guard = lib.0.lock().map_err(|e| e.to_string())?;
+    let mut books = load(app)?;
+    let out = f(&mut books)?;
+    save(app, &books)?;
+    Ok(out)
+}
+
+fn book_file(app: &AppHandle, entry: &BookEntry) -> Result<PathBuf, String> {
+    Ok(data_dir(app)?.join("books").join(&entry.file_name))
+}
+
+/// Decodes the percent-encoding that `encodeURIComponent` produces.
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("");
+            if let Ok(b) = u8::from_str_radix(hex, 16) {
+                out.push(b);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn extension(name: &str) -> String {
+    let lower = name.to_lowercase();
+    for ext in [".fb2.zip", ".epub", ".mobi", ".azw3", ".azw", ".fb2", ".fbz", ".cbz"] {
+        if lower.ends_with(ext) {
+            return ext.trim_start_matches('.').to_string();
+        }
+    }
+    "epub".to_string()
+}
+
+/// Copies a book into the library and returns its entry. Books are keyed by
+/// a hash of their bytes, so adding the same file twice reopens it.
+fn import_bytes(
+    app: &AppHandle,
+    lib: &Library,
+    bytes: &[u8],
+    name: &str,
+) -> Result<BookEntry, String> {
+    if bytes.is_empty() {
+        return Err("The file is empty".into());
+    }
+    let id = hex::encode(&Sha256::digest(bytes)[..8]);
+    let file_name = format!("{id}.{}", extension(name));
+    let path = data_dir(app)?.join("books").join(&file_name);
+    if !path.exists() {
+        fs::write(&path, bytes).map_err(|e| e.to_string())?;
+    }
+
+    let base = name.rsplit(['/', '\\', ':']).next().unwrap_or(name);
+    let title = base.split('.').next().filter(|t| !t.is_empty()).unwrap_or("Untitled");
+
+    update(app, lib, |books| {
+        if let Some(existing) = books.iter_mut().find(|b| b.id == id) {
+            existing.last_opened = now_ms();
+            return Ok(existing.clone());
+        }
+        let entry = BookEntry {
+            id: id.clone(),
+            file_name,
+            title: title.to_string(),
+            author: String::new(),
+            added_at: now_ms(),
+            last_opened: now_ms(),
+            location: None,
+            progress: 0.0,
+            notes: Vec::new(),
+        };
+        books.push(entry.clone());
+        Ok(entry)
+    })
+}
+
+/// Imports a book whose bytes the web view read (this works for Android
+/// content URIs too). The body is the file and `x-file-name` its encoded name.
+#[tauri::command]
+pub fn import_book(
+    app: AppHandle,
+    lib: State<'_, Library>,
+    request: Request<'_>,
+) -> Result<BookEntry, String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Expected the book's bytes".into());
+    };
+    let name = request
+        .headers()
+        .get("x-file-name")
+        .and_then(|v| v.to_str().ok())
+        .map(percent_decode)
+        .unwrap_or_else(|| "book.epub".into());
+    import_bytes(&app, &lib, bytes, &name)
+}
+
+/// Imports a book from a path on disk, such as a file dropped on the window.
+#[tauri::command]
+pub fn import_path(
+    app: AppHandle,
+    lib: State<'_, Library>,
+    path: String,
+) -> Result<BookEntry, String> {
+    let bytes = fs::read(&path).map_err(|e| format!("Couldn't read {path}: {e}"))?;
+    import_bytes(&app, &lib, &bytes, &path)
+}
+
+#[tauri::command]
+pub fn list_books(app: AppHandle, lib: State<'_, Library>) -> Result<Vec<BookEntry>, String> {
+    let _guard = lib.0.lock().map_err(|e| e.to_string())?;
+    let mut books = load(&app)?;
+    books.sort_by(|a, b| b.last_opened.cmp(&a.last_opened));
+    Ok(books)
+}
+
+#[tauri::command]
+pub fn get_book(app: AppHandle, lib: State<'_, Library>, id: String) -> Result<BookEntry, String> {
+    let _guard = lib.0.lock().map_err(|e| e.to_string())?;
+    load(&app)?
+        .into_iter()
+        .find(|b| b.id == id)
+        .ok_or_else(|| "Book not found".into())
+}
+
+/// Returns the book's bytes as a raw (binary) IPC response.
+#[tauri::command]
+pub fn read_book(
+    app: AppHandle,
+    lib: State<'_, Library>,
+    id: String,
+) -> Result<tauri::ipc::Response, String> {
+    let entry = update(&app, &lib, |books| {
+        let entry = books
+            .iter_mut()
+            .find(|b| b.id == id)
+            .ok_or("Book not found")?;
+        entry.last_opened = now_ms();
+        Ok(entry.clone())
+    })?;
+    let bytes = fs::read(book_file(&app, &entry)?).map_err(|e| e.to_string())?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
+pub fn set_book_info(
+    app: AppHandle,
+    lib: State<'_, Library>,
+    id: String,
+    title: String,
+    author: String,
+) -> Result<(), String> {
+    update(&app, &lib, |books| {
+        if let Some(b) = books.iter_mut().find(|b| b.id == id) {
+            if !title.trim().is_empty() {
+                b.title = title;
+            }
+            b.author = author;
+        }
+        Ok(())
+    })
+}
+
+#[tauri::command]
+pub fn save_progress(
+    app: AppHandle,
+    lib: State<'_, Library>,
+    id: String,
+    location: String,
+    progress: f64,
+) -> Result<(), String> {
+    update(&app, &lib, |books| {
+        if let Some(b) = books.iter_mut().find(|b| b.id == id) {
+            b.location = Some(location);
+            b.progress = progress.clamp(0.0, 1.0);
+        }
+        Ok(())
+    })
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewNote {
+    pub selection: String,
+    pub explanation: String,
+    pub cfi: Option<String>,
+    pub chapter: Option<String>,
+}
+
+#[tauri::command]
+pub fn add_note(
+    app: AppHandle,
+    lib: State<'_, Library>,
+    id: String,
+    note: NewNote,
+) -> Result<Note, String> {
+    update(&app, &lib, |books| {
+        let book = books
+            .iter_mut()
+            .find(|b| b.id == id)
+            .ok_or("Book not found")?;
+        let created_at = now_ms();
+        let note = Note {
+            id: format!("{created_at:x}"),
+            selection: note.selection,
+            explanation: note.explanation,
+            cfi: note.cfi,
+            chapter: note.chapter,
+            created_at,
+        };
+        book.notes.push(note.clone());
+        Ok(note)
+    })
+}
+
+#[tauri::command]
+pub fn delete_note(
+    app: AppHandle,
+    lib: State<'_, Library>,
+    id: String,
+    note_id: String,
+) -> Result<(), String> {
+    update(&app, &lib, |books| {
+        if let Some(b) = books.iter_mut().find(|b| b.id == id) {
+            b.notes.retain(|n| n.id != note_id);
+        }
+        Ok(())
+    })
+}
+
+#[tauri::command]
+pub fn remove_book(app: AppHandle, lib: State<'_, Library>, id: String) -> Result<(), String> {
+    let removed = update(&app, &lib, |books| {
+        let pos = books.iter().position(|b| b.id == id);
+        Ok(pos.map(|p| books.remove(p)))
+    })?;
+    if let Some(entry) = removed {
+        let _ = fs::remove_file(book_file(&app, &entry)?);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_uri_components() {
+        assert_eq!(percent_decode("My%20Book.epub"), "My Book.epub");
+        assert_eq!(percent_decode("%E1%8A%A0.epub"), "አ.epub");
+        assert_eq!(percent_decode("100%"), "100%");
+    }
+
+    #[test]
+    fn picks_extensions() {
+        assert_eq!(extension("A.EPUB"), "epub");
+        assert_eq!(extension("b.azw3"), "azw3");
+        assert_eq!(extension("c.fb2.zip"), "fb2.zip");
+        assert_eq!(extension("noext"), "epub");
+    }
+}

@@ -1,0 +1,29 @@
+mod explain;
+mod library;
+mod settings;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
+        .manage(library::Library::default())
+        .manage(explain::ExplainCache::default())
+        .invoke_handler(tauri::generate_handler![
+            library::import_book,
+            library::import_path,
+            library::list_books,
+            library::get_book,
+            library::read_book,
+            library::set_book_info,
+            library::save_progress,
+            library::add_note,
+            library::delete_note,
+            library::remove_book,
+            settings::get_settings,
+            settings::save_settings,
+            explain::explain,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Gloss Reader");
+}

@@ -1,0 +1,24 @@
+[package]
+name = "gloss-reader"
+version = "0.1.0"
+description = "E-book reader where AI explains selected text in context"
+edition = "2021"
+rust-version = "1.94.1"
+
+[lib]
+name = "gloss_reader_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+anthropic = "0.5.0"
+hex = "0.4.3"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
+tokio = { version = "1.55.0", features = ["sync", "macros"] }
