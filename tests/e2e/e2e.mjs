@@ -1,6 +1,6 @@
 // Drives the real Gloss Reader binary through tauri-driver (WebDriver).
 import { writeFileSync } from "node:fs";
-const [, , BIN, EPUB, SHOTS] = process.argv;
+const [, , BIN, EPUB, SHOTS, PDF] = process.argv;
 const W = "http://127.0.0.1:4444";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -110,6 +110,10 @@ try {
   await run(`document.querySelector('#notes-button').click()`);
   await waitFor(`return document.querySelectorAll('#notes .note').length === 1`, "saved note");
   check(true, "the explanation is saved as a note");
+  await waitFor(`
+    const c = document.querySelector('foliate-view').renderer.getContents()[0];
+    return !!(c.overlayer && c.overlayer.element.querySelectorAll('rect').length);`, "note highlight", 5000);
+  check(true, "the saved note is highlighted on the page");
   await shot("5-notes");
 
   // Contents panel and navigation
@@ -117,6 +121,17 @@ try {
   await run(`[...document.querySelectorAll('#toc a')].find(a => a.textContent === 'Chapter 2').click()`);
   await waitFor(`return document.querySelector('#chapter-title').textContent === 'Chapter 2'`, "chapter 2");
   check(true, "the contents panel moves to Chapter 2");
+
+  // Search inside the book
+  await run(`document.querySelector('#search-button').click()`);
+  await run(`document.querySelector('#search-input').value = 'Bennet'; document.querySelector('#search-form').requestSubmit();`);
+  const found = await waitFor(`const s = document.querySelector('#search-status').textContent; return /result/.test(s) ? s : ''`, "search results", 10000);
+  check(found === "3 results", `search finds every "Bennet" (${found})`);
+  await shot("5b-search");
+  await run(`[...document.querySelectorAll('#search-results a')].pop().click()`);
+  await waitFor(`return document.querySelector('#chapter-title').textContent === 'Chapter 2'`, "search jump", 5000);
+  check(true, "a search result opens its place in the book");
+  await run(`document.querySelector('#search-panel .close-panel').click()`);
 
   // Dark theme
   await run(`document.querySelector('#toc-button').click(); document.querySelector('#look-button').click(); document.querySelector('[data-theme=dark]').click(); document.querySelector('#look-button').click();`);
@@ -152,6 +167,43 @@ try {
   const sheet = await run(`const r = document.querySelector('#explain-panel').getBoundingClientRect(); return { top: r.top, bottom: r.bottom, width: r.width, vw: innerWidth, vh: innerHeight }`);
   check(Math.abs(sheet.width - sheet.vw) < 2 && sheet.top > 100, `explanation is a bottom sheet on a phone (${JSON.stringify(sheet)})`);
   await shot("9-phone-explanation");
+
+  // PDF: import, open, select text, explain.
+  await wd("POST", `/session/${sid}/window/rect`, { width: 1200, height: 820 });
+  await run(`document.querySelector('#explain-close').click(); document.querySelector('#back').click()`);
+  const pdfEntry = await runAsync(
+    `const done = arguments[arguments.length-1];
+     window.__TAURI_INTERNALS__.invoke('import_path', { path: arguments[0] }).then(done, e => done({ error: String(e) }));`,
+    [PDF],
+  );
+  check(pdfEntry && pdfEntry.id && !pdfEntry.error, "a PDF can be added");
+  await run(`location.reload()`);
+  await waitFor(`return document.querySelectorAll('.book').length === 2`, "two books");
+  await run(`[...document.querySelectorAll('.book')].find(b => b.textContent.includes('darwin')).click()`);
+  await waitFor(`
+    const v = document.querySelector('foliate-view');
+    const c = v && v.renderer && v.renderer.getContents && v.renderer.getContents()[0];
+    return !!(c && c.doc && c.doc.querySelectorAll('.textLayer span').length > 2);`, "PDF text layer", 20000);
+  check((await run(`return document.querySelector('#book-title').textContent`)) === "The Origin of Species", "the PDF's title comes from its metadata");
+  await shot("10-pdf");
+  const pdfSel = await run(`
+    const { doc } = document.querySelector('foliate-view').renderer.getContents()[0];
+    const span = [...doc.querySelectorAll('.textLayer span')].find(s => s.textContent.includes('Beagle'));
+    const node = span.firstChild; const start = node.data.indexOf('H.M.S. Beagle');
+    const r = doc.createRange(); r.setStart(node, start); r.setEnd(node, start + 'H.M.S. Beagle'.length);
+    const sel = doc.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+    return sel.toString();`);
+  check(pdfSel === "H.M.S. Beagle", "text can be selected in a PDF");
+  await waitFor(`return !document.querySelector('#explain-button').hidden`, "explain button on PDF", 3000);
+  await run(`document.querySelector('#explain-button').click()`);
+  await waitFor(`const a = document.querySelector('#explain-thread .answer'); return a && !a.classList.contains('streaming') && a.textContent.length > 20`, "PDF answer", 15000);
+  check(true, "Explain works on PDF text");
+  await shot("11-pdf-explain");
+  await run(`document.querySelector('#explain-close').click(); document.querySelector('#back').click()`);
+  await waitFor(`return document.querySelectorAll('.book').length === 2`, "library with two books");
+  await waitFor(`return !!document.querySelector('.cover.has-image img')`, "PDF cover", 8000);
+  check(true, "the library shows the PDF's first page as its cover");
+  await shot("12-library-covers");
 } catch (e) {
   console.log("FAIL", e.message);
   process.exitCode = 1;

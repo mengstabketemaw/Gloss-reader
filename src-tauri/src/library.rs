@@ -37,6 +37,8 @@ pub struct BookEntry {
     pub progress: f64,
     #[serde(default)]
     pub notes: Vec<Note>,
+    #[serde(default)]
+    pub has_cover: bool,
 }
 
 #[derive(Default)]
@@ -115,7 +117,7 @@ fn percent_decode(s: &str) -> String {
 
 fn extension(name: &str) -> String {
     let lower = name.to_lowercase();
-    for ext in [".fb2.zip", ".epub", ".mobi", ".azw3", ".azw", ".fb2", ".fbz", ".cbz"] {
+    for ext in [".fb2.zip", ".epub", ".mobi", ".azw3", ".azw", ".fb2", ".fbz", ".cbz", ".pdf"] {
         if lower.ends_with(ext) {
             return ext.trim_start_matches('.').to_string();
         }
@@ -159,6 +161,7 @@ fn import_bytes(
             location: None,
             progress: 0.0,
             notes: Vec::new(),
+            has_cover: false,
         };
         books.push(entry.clone());
         Ok(entry)
@@ -326,8 +329,51 @@ pub fn remove_book(app: AppHandle, lib: State<'_, Library>, id: String) -> Resul
     })?;
     if let Some(entry) = removed {
         let _ = fs::remove_file(book_file(&app, &entry)?);
+        let _ = fs::remove_file(cover_file(&app, &entry.id)?);
     }
     Ok(())
+}
+
+fn cover_file(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
+    if !id.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("Bad book id".into());
+    }
+    Ok(data_dir(app)?.join("books").join(format!("{id}.cover.jpg")))
+}
+
+/// Saves a small cover image for the library. The body is a JPEG and the
+/// `x-book-id` header names the book.
+#[tauri::command]
+pub fn save_cover(
+    app: AppHandle,
+    lib: State<'_, Library>,
+    request: Request<'_>,
+) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Expected the cover's bytes".into());
+    };
+    let id = request
+        .headers()
+        .get("x-book-id")
+        .and_then(|v| v.to_str().ok())
+        .ok_or("Missing book id")?
+        .to_string();
+    if bytes.is_empty() || bytes.len() > 2_000_000 {
+        return Err("Cover image has the wrong size".into());
+    }
+    fs::write(cover_file(&app, &id)?, bytes).map_err(|e| e.to_string())?;
+    update(&app, &lib, |books| {
+        if let Some(b) = books.iter_mut().find(|b| b.id == id) {
+            b.has_cover = true;
+        }
+        Ok(())
+    })
+}
+
+#[tauri::command]
+pub fn read_cover(app: AppHandle, id: String) -> Result<tauri::ipc::Response, String> {
+    let bytes = fs::read(cover_file(&app, &id)?).map_err(|e| e.to_string())?;
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 #[cfg(test)]
@@ -347,5 +393,6 @@ mod tests {
         assert_eq!(extension("b.azw3"), "azw3");
         assert_eq!(extension("c.fb2.zip"), "fb2.zip");
         assert_eq!(extension("noext"), "epub");
+        assert_eq!(extension("paper.PDF"), "pdf");
     }
 }

@@ -20,6 +20,8 @@ pub fn run() {
             library::add_note,
             library::delete_note,
             library::remove_book,
+            library::save_cover,
+            library::read_cover,
             settings::get_settings,
             settings::save_settings,
             explain::explain,

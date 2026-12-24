@@ -22,7 +22,7 @@
       <main id="books" class="books"></main>
       <div id="empty" class="empty" hidden>
         <p>Your library is empty.</p>
-        <p class="muted">Add an EPUB, MOBI, AZW3, FB2 or CBZ file<span class="desktop-only">, or drop one on this window</span>.</p>
+        <p class="muted">Add an EPUB, PDF, MOBI, AZW3, FB2 or CBZ file<span class="desktop-only">, or drop one on this window</span>.</p>
       </div>
     </section>
 
@@ -35,6 +35,7 @@
           <div id="chapter-title" class="chapter-title"></div>
         </div>
         <div class="spacer"></div>
+        <button id="search-button" class="icon" title="Search in book" aria-label="Search in book">⌕</button>
         <button id="toc-button" class="icon" title="Contents" aria-label="Contents">☰</button>
         <button id="notes-button" class="icon" title="Notes" aria-label="Notes">✎</button>
         <button id="look-button" class="icon" title="Text and theme" aria-label="Text and theme">Aa</button>
@@ -86,6 +87,19 @@
           <button class="icon close-panel" aria-label="Close">✕</button>
         </div>
         <nav id="toc" class="toc"></nav>
+      </aside>
+      <aside id="search-panel" class="panel" hidden>
+        <div class="panel-head">
+          <strong>Search</strong>
+          <div class="spacer"></div>
+          <button class="icon close-panel" aria-label="Close">✕</button>
+        </div>
+        <form id="search-form" class="followup search-form">
+          <input id="search-input" type="search" placeholder="Search this book…" autocomplete="off" />
+          <button type="submit" class="primary">Find</button>
+        </form>
+        <div id="search-status" class="muted small search-status"></div>
+        <div id="search-results" class="search-results"></div>
       </aside>
       <aside id="notes-panel" class="panel" hidden>
         <div class="panel-head">

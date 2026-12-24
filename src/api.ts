@@ -20,6 +20,7 @@ export interface BookEntry {
   location: string | null;
   progress: number;
   notes: Note[];
+  hasCover: boolean;
 }
 
 export interface Settings {
@@ -80,6 +81,11 @@ export const deleteNote = (id: string, noteId: string) =>
   invoke<void>("delete_note", { id, noteId });
 
 export const removeBook = (id: string) => invoke<void>("remove_book", { id });
+
+export const saveCover = (id: string, jpeg: Uint8Array) =>
+  invoke<void>("save_cover", jpeg, { headers: { "x-book-id": id } });
+
+export const readCover = (id: string) => invoke<ArrayBuffer>("read_cover", { id });
 
 export const getSettings = () => invoke<Settings>("get_settings");
 

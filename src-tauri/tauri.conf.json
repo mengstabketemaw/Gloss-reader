@@ -20,12 +20,16 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self' ipc: http://ipc.localhost; img-src 'self' blob: data: asset: http://asset.localhost; style-src 'self' 'unsafe-inline' blob:; font-src 'self' blob: data:; frame-src 'self' blob:; connect-src 'self' ipc: http://ipc.localhost blob: ws://localhost:1420"
+      "csp": "default-src 'self' ipc: http://ipc.localhost; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; img-src 'self' blob: data: asset: http://asset.localhost; style-src 'self' 'unsafe-inline' blob:; font-src 'self' blob: data:; frame-src 'self' blob:; connect-src 'self' ipc: http://ipc.localhost blob: data: ws://localhost:1420"
     }
   },
   "bundle": {
     "active": true,
-    "targets": ["appimage", "deb", "rpm"],
+    "targets": [
+      "appimage",
+      "deb",
+      "rpm"
+    ],
     "category": "Education",
     "shortDescription": "E-book reader that explains selected text",
     "icon": [

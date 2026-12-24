@@ -1,9 +1,12 @@
 import "foliate-js/view.js";
+import { Overlayer } from "foliate-js/overlayer.js";
 import { open as openDialog, ask } from "@tauri-apps/plugin-dialog";
 import { readFile } from "@tauri-apps/plugin-fs";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { onBackButtonPress } from "@tauri-apps/api/app";
+import type { PluginListener } from "@tauri-apps/api/core";
 import * as api from "./api";
-import type { BookEntry, ExplainRequest, Turn } from "./api";
+import type { BookEntry, ExplainRequest, Note, Turn } from "./api";
 import { contextOf } from "./context";
 import { readerCSS, type Theme } from "./theme";
 
@@ -15,7 +18,28 @@ const $ = <T extends HTMLElement = HTMLElement>(sel: string) =>
 const isMobile = /Android|iPhone|iPad/i.test(navigator.userAgent);
 if (isMobile) document.body.classList.add("mobile");
 
-const BOOK_EXTENSIONS = ["epub", "mobi", "azw3", "azw", "fb2", "fbz", "cbz"];
+const BOOK_EXTENSIONS = ["epub", "pdf", "mobi", "azw3", "azw", "fb2", "fbz", "cbz"];
+
+const isPdfFile = async (file: Blob) =>
+  new TextDecoder().decode(await file.slice(0, 5).arrayBuffer()) === "%PDF-";
+
+/** Shrinks a cover image to a small JPEG for the library. */
+async function thumbnail(blob: Blob): Promise<Uint8Array | null> {
+  try {
+    const bitmap = await createImageBitmap(blob);
+    const scale = Math.min(1, 420 / bitmap.height);
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const jpeg = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/jpeg", 0.85));
+    return jpeg ? new Uint8Array(await jpeg.arrayBuffer()) : null;
+  } catch {
+    return null;
+  }
+}
+
+const NOTE_COLOR = "#f2b134";
 
 let toastTimer: number | undefined;
 function toast(message: string, ms = 3500) {
@@ -151,8 +175,29 @@ for (const id of ["#library-settings", "#reader-settings", "#banner-settings"]) 
 
 // ---------- library ----------
 
+// Android: the back button closes a panel, then returns to the library.
+// In the library it is left alone, so it closes the app as usual.
+let backListener: PluginListener | null = null;
+
+async function catchBackButton(on: boolean) {
+  if (!isMobile) return;
+  if (on && !backListener) {
+    backListener = await onBackButtonPress(() => {
+      const panelOpen = PANELS.some((p) => !$(p).hidden) || !$("#look-menu").hidden;
+      if ($<HTMLDialogElement>("#settings-dialog").open) $<HTMLDialogElement>("#settings-dialog").close();
+      else if (panelOpen) hidePanels();
+      else void showLibrary();
+    }).catch(() => null);
+  } else if (!on && backListener) {
+    const l = backListener;
+    backListener = null;
+    await l.unregister().catch(() => {});
+  }
+}
+
 async function showLibrary() {
   closeReader();
+  void catchBackButton(false);
   $("#reader").hidden = true;
   $("#library").hidden = false;
   let books: BookEntry[] = [];
@@ -179,6 +224,19 @@ async function showLibrary() {
       </div>
       <div class="progress-bar"><div style="width:${book.progress * 100}%"></div></div>
       <button class="remove" title="Remove from library" aria-label="Remove">✕</button>`;
+    if (book.hasCover) {
+      api
+        .readCover(book.id)
+        .then((buf) => {
+          const cover = card.querySelector(".cover") as HTMLElement;
+          const img = document.createElement("img");
+          img.alt = "";
+          img.src = URL.createObjectURL(new Blob([buf], { type: "image/jpeg" }));
+          cover.classList.add("has-image");
+          cover.replaceChildren(img);
+        })
+        .catch(() => {});
+    }
     card.addEventListener("click", () => void openBook(book.id));
     card.addEventListener("keydown", (e) => {
       if (e.key === "Enter") void openBook(book.id);
@@ -237,7 +295,7 @@ if (!isMobile) {
       BOOK_EXTENSIONS.some((ext) => p.toLowerCase().endsWith(`.${ext}`)),
     );
     if (!paths.length) {
-      toast("Drop an EPUB, MOBI, AZW3, FB2 or CBZ file.");
+      toast("Drop an EPUB, PDF, MOBI, AZW3, FB2 or CBZ file.");
       return;
     }
     let last: BookEntry | null = null;
@@ -266,14 +324,25 @@ interface FoliateView extends HTMLElement {
   next(): Promise<void>;
   getCFI(index: number, range: Range): string;
   close(): void;
+  addAnnotation(a: { value: string }): Promise<unknown>;
+  deleteAnnotation(a: { value: string }): Promise<unknown>;
+  resolveNavigation(target: string): { index: number } | Promise<{ index: number }>;
+  search(opts: { query: string }): AsyncGenerator<SearchResult | "done">;
+  clearSearch(): void;
+  isFixedLayout: boolean;
   book: {
     metadata?: { title?: unknown; author?: unknown };
     toc?: TocItem[];
     dir?: string;
+    getCover?(): Promise<Blob | null>;
   };
   renderer: HTMLElement & { setStyles?(css: string): void; next(): Promise<void> };
   lastLocation: { cfi?: string; fraction?: number; tocItem?: { label?: string; href?: string } } | null;
 }
+
+type SearchResult =
+  | { progress: number }
+  | { label: string; subitems: { cfi: string; excerpt: { pre: string; match: string; post: string } }[] };
 
 interface TocItem {
   label: string;
@@ -293,7 +362,25 @@ const reader: {
   author: string;
   selected: Selected | null;
   saveTimer?: number;
-} = { view: null, entry: null, title: "", author: "", selected: null };
+  /** Saved notes, with the section each one is in. */
+  notes: { note: Note; index: number }[];
+} = { view: null, entry: null, title: "", author: "", selected: null, notes: [] };
+
+async function sectionOf(cfi: string): Promise<number> {
+  try {
+    return (await reader.view!.resolveNavigation(cfi)).index;
+  } catch {
+    return -1;
+  }
+}
+
+async function showNoteHighlights(notes: Note[]) {
+  reader.notes = [];
+  for (const note of notes) {
+    if (!note.cfi) continue;
+    reader.notes.push({ note, index: await sectionOf(note.cfi) });
+  }
+}
 
 function closeReader() {
   hidePanels();
@@ -313,6 +400,8 @@ function closeReader() {
   }
   reader.view = null;
   reader.entry = null;
+  reader.notes = [];
+  searchState.runId++;
 }
 
 async function openBook(id: string) {
@@ -330,14 +419,28 @@ async function openBook(id: string) {
 
   $("#library").hidden = true;
   $("#reader").hidden = false;
+  void catchBackButton(true);
 
   const view = document.createElement("foliate-view") as FoliateView;
   $("#view-host").append(view);
   reader.view = view;
   reader.entry = entry;
 
+  view.addEventListener("create-overlay", ((e: CustomEvent<{ index: number }>) => {
+    for (const { note, index } of reader.notes) {
+      if (index === e.detail.index && note.cfi) void view.addAnnotation({ value: note.cfi });
+    }
+  }) as EventListener);
+  view.addEventListener("draw-annotation", ((e: CustomEvent<{ draw: Function }>) => {
+    e.detail.draw(Overlayer.highlight, { color: NOTE_COLOR });
+  }) as EventListener);
+  view.addEventListener("show-annotation", ((e: CustomEvent<{ value: string }>) => {
+    void openNotes(e.detail.value);
+  }) as EventListener);
+
   try {
-    await view.open(file);
+    const book = (await isPdfFile(file)) ? await (await import("./pdf")).makePDF(file) : file;
+    await view.open(book as File);
   } catch (e) {
     toast(`This file couldn't be opened: ${errorText(e)}`, 6000);
     void showLibrary();
@@ -349,6 +452,17 @@ async function openBook(id: string) {
   $("#book-title").textContent = reader.title;
   if (reader.title !== entry.title || reader.author !== entry.author) {
     void api.setBookInfo(entry.id, reader.title, reader.author);
+  }
+
+  await showNoteHighlights(entry.notes);
+  $("#look-menu .row").hidden = view.isFixedLayout;
+  if (!entry.hasCover) {
+    void Promise.resolve(view.book.getCover?.())
+      .then(async (blob) => {
+        const jpeg = blob ? await thumbnail(blob) : null;
+        if (jpeg) await api.saveCover(entry.id, jpeg);
+      })
+      .catch(() => {});
   }
 
   view.addEventListener("load", onSectionLoad as EventListener);
@@ -456,7 +570,7 @@ document.querySelectorAll<HTMLButtonElement>("[data-theme]").forEach((b) =>
 
 // ---------- panels ----------
 
-const PANELS = ["#explain-panel", "#toc-panel", "#notes-panel"];
+const PANELS = ["#explain-panel", "#toc-panel", "#notes-panel", "#search-panel"];
 
 function showPanel(id: string) {
   for (const p of PANELS) $(p).hidden = p !== id;
@@ -465,6 +579,10 @@ function showPanel(id: string) {
 }
 
 function hidePanels() {
+  if (!$("#search-panel").hidden) {
+    searchState.runId++;
+    reader.view?.clearSearch();
+  }
   for (const p of PANELS) $(p).hidden = true;
   $("#reader").classList.remove("panel-open");
   $("#look-menu").hidden = true;
@@ -509,6 +627,17 @@ $("#toc-button").addEventListener("click", () => {
   else hidePanels();
 });
 
+async function openNotes(cfi?: string) {
+  showPanel("#notes-panel");
+  await renderNotes();
+  if (!cfi) return;
+  const el = document.querySelector<HTMLElement>(`#notes .note[data-cfi="${CSS.escape(cfi)}"]`);
+  if (el) {
+    el.scrollIntoView({ block: "center" });
+    el.classList.add("flash");
+  }
+}
+
 async function renderNotes() {
   const box = $("#notes");
   box.innerHTML = "";
@@ -522,6 +651,7 @@ async function renderNotes() {
   for (const note of [...entry.notes].reverse()) {
     const el = document.createElement("div");
     el.className = "note";
+    if (note.cfi) el.dataset.cfi = note.cfi;
     el.innerHTML = `
       <div class="note-quote" title="Go to this passage">${escapeHTML(note.selection)}</div>
       <div class="note-text">${renderText(note.explanation)}</div>
@@ -535,6 +665,8 @@ async function renderNotes() {
     });
     el.querySelector(".delete")!.addEventListener("click", async () => {
       await api.deleteNote(entry.id, note.id);
+      if (note.cfi) void reader.view?.deleteAnnotation({ value: note.cfi });
+      reader.notes = reader.notes.filter((n) => n.note.id !== note.id);
       void renderNotes();
     });
     box.append(el);
@@ -542,10 +674,8 @@ async function renderNotes() {
 }
 
 $("#notes-button").addEventListener("click", () => {
-  if ($("#notes-panel").hidden) {
-    showPanel("#notes-panel");
-    void renderNotes();
-  } else hidePanels();
+  if ($("#notes-panel").hidden) void openNotes();
+  else hidePanels();
 });
 
 // ---------- explain ----------
@@ -702,18 +832,85 @@ $("#save-note").addEventListener("click", async () => {
     .map((t) => (t.role === "user" ? `Q: ${t.text}` : t.text))
     .join("\n\n");
   try {
-    await api.addNote(entry.id, {
+    const note = await api.addNote(entry.id, {
       selection: base.selection,
       explanation,
       cfi: explainState.cfi,
       chapter: explainState.chapter || null,
     });
+    if (note.cfi && reader.view) {
+      reader.notes.push({ note, index: await sectionOf(note.cfi) });
+      void reader.view.addAnnotation({ value: note.cfi });
+    }
     toast("Saved to notes");
     $<HTMLButtonElement>("#save-note").disabled = true;
   } catch (e) {
     toast(`Couldn't save the note: ${errorText(e)}`);
   }
 });
+
+// ---------- search ----------
+
+const searchState = { runId: 0 };
+
+$("#search-button").addEventListener("click", () => {
+  if ($("#search-panel").hidden) {
+    showPanel("#search-panel");
+    $<HTMLInputElement>("#search-input").focus();
+  } else hidePanels();
+});
+
+$("#search-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  void runSearch($<HTMLInputElement>("#search-input").value.trim());
+});
+
+async function runSearch(query: string) {
+  const view = reader.view;
+  const status = $("#search-status");
+  const results = $("#search-results");
+  results.innerHTML = "";
+  if (!view || !query) return;
+  if (view.isFixedLayout) {
+    status.textContent = "Search isn't available for PDFs yet.";
+    return;
+  }
+  const runId = ++searchState.runId;
+  view.clearSearch();
+  status.textContent = "Searching…";
+  let count = 0;
+  try {
+    for await (const result of view.search({ query })) {
+      if (runId !== searchState.runId) return;
+      if (result === "done") break;
+      if ("progress" in result) {
+        status.textContent = `Searching… ${Math.round(result.progress * 100)}%`;
+        continue;
+      }
+      const group = document.createElement("div");
+      group.className = "group";
+      group.textContent = result.label || "";
+      results.append(group);
+      for (const { cfi, excerpt } of result.subitems) {
+        count++;
+        const a = document.createElement("a");
+        a.href = "#";
+        a.innerHTML = `${escapeHTML(excerpt.pre)}<mark>${escapeHTML(excerpt.match)}</mark>${escapeHTML(excerpt.post)}`;
+        a.addEventListener("click", (ev) => {
+          ev.preventDefault();
+          void view.goTo(cfi);
+          if (window.innerWidth <= 720) $("#search-panel").hidden = true;
+        });
+        results.append(a);
+      }
+    }
+  } catch (e) {
+    if (runId === searchState.runId) status.textContent = `Search failed: ${errorText(e)}`;
+    return;
+  }
+  if (runId !== searchState.runId) return;
+  status.textContent = count ? `${count} result${count > 1 ? "s" : ""}` : "No results.";
+}
 
 // ---------- start ----------
 

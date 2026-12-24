@@ -5,17 +5,31 @@ An e-book reader for Linux and Android. Select any word or passage, tap
 the text around it. You can ask follow-up questions and save explanations as
 notes.
 
+## Download
+
+Every push to `main` builds the app on GitHub. Open the repo's **Actions**
+tab, pick the latest **Build** run, and download:
+
+- **gloss-reader-android**: an APK for 64-bit Android phones. Unzip it and
+  install the `.apk` (allow installs from your browser or file manager).
+- **gloss-reader-linux**: an AppImage and a `.deb`. On Arch, run the AppImage
+  (`chmod +x` it first), or build from source as below.
+
 ## What works now
 
-- Library: add EPUB, MOBI, AZW3, FB2 and CBZ books (button, or drag and drop on
-  desktop). Books are copied into the app's data folder, so they reopen later.
+- Library: add EPUB, PDF, MOBI, AZW3, FB2 and CBZ books (button, or drag and
+  drop on desktop). Books are copied into the app's data folder, so they reopen
+  later. Covers show in the library.
 - Reading: paginated pages, table of contents, progress slider, keyboard paging
   (arrows, Page Up/Down, space), light, sepia and dark themes, font size.
+- Search inside a book, with every match listed by chapter.
 - Remembers where you stopped in each book.
+- On Android, the back button closes a panel, then returns to the library.
 - Explain: select text and tap **Explain** (or press `E`). The explanation
   streams into a side panel on desktop and a bottom sheet on a phone.
   - Follow-up questions about the same passage.
   - **Save as note**, with a Notes panel that jumps back to the passage.
+    Saved passages are highlighted on the page; tap a highlight to see its note.
   - Asking again about the same passage reuses the earlier answer.
 
 ## How the explanation works
@@ -31,7 +45,8 @@ point in the book*, covering idioms, allusions and old or technical words, and
 tells it not to reveal anything from later in the book. Explanations are
 written in the language you choose in Settings (English by default).
 
-The request is made from the Rust side (`src-tauri/src/explain.rs`) with the
+The request is made from the Rust side (`  pdf.ts                  PDF pages and their selectable text (pdf.js)
+src-tauri/src/explain.rs`) with the
 official Anthropic Rust SDK and streamed to the page over a Tauri channel, so
 the API key never enters the web view.
 
@@ -74,7 +89,12 @@ npm run tauri build -- --bundles appimage
 
 ## Run it on Android
 
-Not tested yet. You need Android Studio (SDK and NDK), JDK 17, and the Rust
+The easiest way is the APK from the Actions tab (see Download). It's a debug
+build, signed with Android's debug key. For a release build signed with your
+own key, create a keystore and follow
+https://v2.tauri.app/distribute/sign/android/.
+
+To build on your own machine, you need Android Studio (SDK and NDK), JDK 17, and the Rust
 Android targets:
 
 ```bash
@@ -106,7 +126,7 @@ tests/e2e/                end-to-end test with a mock API
 ```
 
 Book rendering uses [foliate-js](https://github.com/johnfactotum/foliate-js)
-(MIT).
+(MIT) and [pdf.js](https://github.com/mozilla/pdf.js) (Apache-2.0).
 
 ## Tests
 
@@ -115,13 +135,14 @@ cd src-tauri && cargo test          # unit tests
 tests/e2e/run.sh                    # drives the real app (needs xvfb, webkit2gtk-driver, tauri-driver)
 ```
 
-The end-to-end test imports a sample book, selects text, checks the streamed
-explanation, a follow-up, the cache, notes, the contents panel, themes,
-resuming, and the phone layout, against a local mock of the Claude API.
+The end-to-end test imports a sample EPUB and PDF, selects text, and checks the
+streamed explanation, a follow-up, the cache, notes and their highlights,
+search, the contents panel, themes, resuming, covers and the phone layout,
+against a local mock of the Claude API.
 
 ## Next ideas
 
-- PDF support (foliate-js can use pdf.js).
-- Highlights drawn on the page for saved notes.
+- Search and note highlights for PDFs (they work for the other formats).
+- A signed release APK (needs a keystore; see below).
 - Sync of progress and notes between PC and phone.
 - An optional small Go server that holds the API key, so phones don't need one.
