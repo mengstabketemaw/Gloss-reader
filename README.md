@@ -7,13 +7,45 @@ notes.
 
 ## Download
 
-Every push to `main` builds the app on GitHub. Open the repo's **Actions**
-tab, pick the latest **Build** run, and download:
+Install the APK from the latest
+[release](https://github.com/mengstabketemaw/Gloss-reader/releases/latest).
+After that, Gloss updates itself: when a newer release is out, the library
+shows **Install**, which downloads it and opens Android's installer. (The
+first time, Android asks you to allow installs from Gloss.) Settings shows
+your version and has **Check for updates**.
 
-- **gloss-reader-android**: an APK for 64-bit Android phones. Unzip it and
-  install the `.apk` (allow installs from your browser or file manager).
-- **gloss-reader-linux**: an AppImage and a `.deb`. On Arch, run the AppImage
-  (`chmod +x` it first), or build from source as below.
+Every push to `main` also builds the app: open the repo's **Actions** tab,
+pick the latest **Build** run, and download **gloss-reader-android** (a signed
+release APK once the signing secrets are set, otherwise a debug APK) or
+**gloss-reader-linux** (an AppImage and a `.deb`).
+
+## Releases and signing
+
+Android only installs an update that is signed with the same key as the app
+already on the phone, so releases are signed with your own key, kept in the
+repo's secrets.
+
+1. Make a key once (or use one you have): `scripts/android-key.sh`. It prints
+   the values below.
+2. In GitHub, open the repo's **Settings → Secrets and variables → Actions**
+   and add these repository secrets:
+
+   | Secret | Value |
+   | --- | --- |
+   | `ANDROID_KEYSTORE_BASE64` | the key file in base64: `base64 -w0 android-release.jks` |
+   | `ANDROID_KEYSTORE_PASSWORD` | the key store's password |
+   | `ANDROID_KEY_ALIAS` | the key's alias (`gloss` if `android-key.sh` made it) |
+   | `ANDROID_KEY_PASSWORD` | the key's own password (often the same) |
+
+3. Publish a version: `scripts/release.sh 0.2.0`. It bumps the version,
+   commits, tags and pushes; GitHub then builds the signed APK and the
+   AppImage and attaches them to the release.
+
+Without the secrets, the push builds fall back to a debug APK with a warning,
+and a release fails with an error that names the missing secrets. A debug APK
+is signed with a different key, so moving from it to a release means
+uninstalling the debug app once (your library and notes on that phone go with
+it; synced notes come back after you set up sync again).
 
 ## What works now
 
@@ -120,12 +152,10 @@ npm run tauri build -- --bundles appimage
 
 ## Run it on Android
 
-The easiest way is the APK from the Actions tab (see Download). It's a debug
-build, signed with Android's debug key. For a release build signed with your
-own key, create a keystore and follow
-https://v2.tauri.app/distribute/sign/android/.
+The easiest way is the APK from the latest release (see Download).
 
-To build on your own machine, you need Android Studio (SDK and NDK), JDK 17, and the Rust
+The Android project is in `src-tauri/gen/android` (it holds the updater and
+the signing setup). To build on your own machine, you need Android Studio (SDK and NDK), JDK 17, and the Rust
 Android targets:
 
 ```bash
@@ -133,9 +163,8 @@ rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-andro
 export ANDROID_HOME="$HOME/Android/Sdk"
 export NDK_HOME="$ANDROID_HOME/ndk/$(ls -1 $ANDROID_HOME/ndk | tail -1)"
 
-npm run tauri android init
 npm run tauri android dev      # on a connected phone or emulator
-npm run tauri android build -- --apk
+npm run tauri android build -- --apk --target aarch64
 ```
 
 On Android, select text with a long press, then tap **✦ Explain** at the
@@ -177,5 +206,4 @@ against a local mock of the Claude API.
 ## Next ideas
 
 - Search and note highlights for PDFs (they work for the other formats).
-- A signed release APK (needs a keystore; see below).
 - An optional small Go server that holds the API key, so phones don't need one.

@@ -1,5 +1,5 @@
 // Typed wrappers around the Rust commands in src-tauri.
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 
 export interface Note {
   id: string;
@@ -65,11 +65,6 @@ export type ExplainEvent =
   | { type: "done"; cached: boolean; model: string }
   | { type: "error"; message: string };
 
-export const importBook = (bytes: Uint8Array, name: string) =>
-  invoke<BookEntry>("import_book", bytes, {
-    headers: { "x-file-name": encodeURIComponent(name) },
-  });
-
 export const importPath = (path: string) =>
   invoke<BookEntry>("import_path", { path });
 
@@ -77,7 +72,49 @@ export const listBooks = () => invoke<BookEntry[]>("list_books");
 
 export const getBook = (id: string) => invoke<BookEntry>("get_book", { id });
 
-export const readBook = (id: string) => invoke<ArrayBuffer>("read_book", { id });
+/** Binary IPC answers arrive as an ArrayBuffer on desktop, but can arrive as
+ * a plain array of numbers on Android, so accept both. */
+function toBytes(x: unknown): Uint8Array {
+  if (x instanceof ArrayBuffer) return new Uint8Array(x);
+  if (x instanceof Uint8Array) return x;
+  if (Array.isArray(x)) return Uint8Array.from(x as number[]);
+  throw new Error("The app sent the file in an unexpected form");
+}
+
+export const bookPaths = (id: string) =>
+  invoke<{ book: string; cover: string | null }>("book_paths", { id });
+
+/** A book's bytes: loaded straight from disk through the asset protocol,
+ * or over IPC if that doesn't work. */
+export async function readBook(id: string): Promise<Uint8Array> {
+  try {
+    const { book } = await bookPaths(id);
+    const res = await fetch(convertFileSrc(book));
+    if (res.ok) {
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      if (bytes.length) return bytes;
+    }
+  } catch {
+    /* fall back to IPC */
+  }
+  return toBytes(await invoke("read_book", { id }));
+}
+
+/** A URL for the book's cover image, or null. */
+export async function coverUrl(id: string): Promise<string | null> {
+  try {
+    const { cover } = await bookPaths(id);
+    if (cover) return convertFileSrc(cover);
+  } catch {
+    /* fall back to IPC */
+  }
+  try {
+    const bytes = toBytes(await invoke("read_cover", { id }));
+    return URL.createObjectURL(new Blob([bytes as BlobPart], { type: "image/jpeg" }));
+  } catch {
+    return null;
+  }
+}
 
 export const setBookInfo = (id: string, title: string, author: string) =>
   invoke<void>("set_book_info", { id, title, author });
@@ -95,10 +132,9 @@ export const deleteNote = (id: string, noteId: string) =>
 
 export const removeBook = (id: string) => invoke<void>("remove_book", { id });
 
+// Sent as a plain array: Android's IPC can't carry raw binary request bodies.
 export const saveCover = (id: string, jpeg: Uint8Array) =>
-  invoke<void>("save_cover", jpeg, { headers: { "x-book-id": id } });
-
-export const readCover = (id: string) => invoke<ArrayBuffer>("read_cover", { id });
+  invoke<void>("save_cover", { id, jpeg: Array.from(jpeg) });
 
 export const getSettings = () => invoke<Settings>("get_settings");
 

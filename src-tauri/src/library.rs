@@ -11,7 +11,8 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tauri::{ipc::Request, AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_fs::{FilePath, FsExt};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -197,35 +198,22 @@ fn import_bytes(
     })
 }
 
-/// Imports a book whose bytes the web view read (this works for Android
-/// content URIs too). The body is the file and `x-file-name` its encoded name.
-#[tauri::command]
-pub fn import_book(
-    app: AppHandle,
-    lib: State<'_, Library>,
-    request: Request<'_>,
-) -> Result<BookEntry, String> {
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return Err("Expected the book's bytes".into());
-    };
-    let name = request
-        .headers()
-        .get("x-file-name")
-        .and_then(|v| v.to_str().ok())
-        .map(percent_decode)
-        .unwrap_or_else(|| "book.epub".into());
-    import_bytes(&app, &lib, bytes, &name)
-}
-
-/// Imports a book from a path on disk, such as a file dropped on the window.
+/// Imports a book from a path the file picker or a drag and drop gave. On
+/// Android that is a `content://` URI, which the fs plugin knows how to read.
+/// (Reading here keeps the book's bytes out of the web view's IPC, which on
+/// Android can't carry binary data.)
 #[tauri::command]
 pub fn import_path(
     app: AppHandle,
     lib: State<'_, Library>,
     path: String,
 ) -> Result<BookEntry, String> {
-    let bytes = fs::read(&path).map_err(|e| format!("Couldn't read {path}: {e}"))?;
-    import_bytes(&app, &lib, &bytes, &path)
+    let file_path: FilePath = path.parse().map_err(|_| format!("Not a file: {path}"))?;
+    let bytes = app
+        .fs()
+        .read(file_path)
+        .map_err(|e| format!("Couldn't read that file: {e}"))?;
+    import_bytes(&app, &lib, &bytes, &percent_decode(&path))
 }
 
 #[tauri::command]
@@ -380,32 +368,44 @@ fn cover_file(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
     Ok(data_dir(app)?.join("books").join(format!("{id}.cover.jpg")))
 }
 
-/// Saves a small cover image for the library. The body is a JPEG and the
-/// `x-book-id` header names the book.
+/// Saves a small cover image (a JPEG) for the library.
 #[tauri::command]
 pub fn save_cover(
     app: AppHandle,
     lib: State<'_, Library>,
-    request: Request<'_>,
+    id: String,
+    jpeg: Vec<u8>,
 ) -> Result<(), String> {
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return Err("Expected the cover's bytes".into());
-    };
-    let id = request
-        .headers()
-        .get("x-book-id")
-        .and_then(|v| v.to_str().ok())
-        .ok_or("Missing book id")?
-        .to_string();
-    if bytes.is_empty() || bytes.len() > 2_000_000 {
+    if jpeg.is_empty() || jpeg.len() > 2_000_000 {
         return Err("Cover image has the wrong size".into());
     }
-    fs::write(cover_file(&app, &id)?, bytes).map_err(|e| e.to_string())?;
+    fs::write(cover_file(&app, &id)?, &jpeg).map_err(|e| e.to_string())?;
     update(&app, &lib, |books| {
         if let Some(b) = books.iter_mut().find(|b| b.id == id) {
             b.has_cover = true;
         }
         Ok(())
+    })
+}
+
+#[derive(Serialize)]
+pub struct BookPaths {
+    pub book: String,
+    pub cover: Option<String>,
+}
+
+/// Where a book and its cover are on disk, so the web view can load them
+/// through the asset protocol instead of copying them over IPC.
+#[tauri::command]
+pub fn book_paths(app: AppHandle, lib: State<'_, Library>, id: String) -> Result<BookPaths, String> {
+    let entry = {
+        let _guard = lib.0.lock().map_err(|e| e.to_string())?;
+        load(&app)?.into_iter().find(|b| b.id == id).ok_or("Book not found")?
+    };
+    let cover = cover_file(&app, &id)?;
+    Ok(BookPaths {
+        book: book_file(&app, &entry)?.to_string_lossy().into_owned(),
+        cover: cover.exists().then(|| cover.to_string_lossy().into_owned()),
     })
 }
 

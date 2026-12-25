@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Publish a release: bump the version, commit, tag and push. GitHub then
+# builds the signed APK and the AppImage and attaches them to a release, and
+# phones running Gloss offer the update.
+#
+#   scripts/release.sh 0.2.0
+#
+# Needs a clean tree on main, and the signing secrets set on the repo (see
+# the README). Every release must be signed with the same key.
+set -euo pipefail
+die() { echo "release: $*" >&2; exit 1; }
+
+version=${1:-}
+version=${version#v}
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "usage: scripts/release.sh X.Y.Z"
+tag="v$version"
+cd "$(dirname "$0")/.."
+
+[[ $(git branch --show-current) == main ]] || die "switch to main first"
+git diff --quiet && git diff --cached --quiet || die "commit or stash your changes first"
+git rev-parse -q --verify "refs/tags/$tag" >/dev/null && die "$tag already exists"
+git fetch -q origin main
+[[ $(git rev-list --count HEAD..origin/main) == 0 ]] || die "origin/main has commits you don't; pull first"
+
+current=$(node -p "require('./src-tauri/tauri.conf.json').version")
+newest=$(printf '%s\n%s\n' "$current" "$version" | sort -V | tail -1)
+[[ $version != "$current" && $newest == "$version" ]] || die "$version must be newer than $current"
+
+echo "== $current -> $version"
+node -e '
+  const fs = require("fs"), v = process.argv[1];
+  for (const f of ["src-tauri/tauri.conf.json", "package.json"]) {
+    const j = JSON.parse(fs.readFileSync(f)); j.version = v;
+    fs.writeFileSync(f, JSON.stringify(j, null, 2) + "\n");
+  }' "$version"
+sed -i "0,/^version = \".*\"/s//version = \"$version\"/" src-tauri/Cargo.toml
+npm install --package-lock-only --silent
+(cd src-tauri && cargo update -p gloss-reader --offline -q 2>/dev/null || cargo update -p gloss-reader -q)
+
+git add src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock package.json package-lock.json
+git commit -q -m "Release $tag"
+git tag -a "$tag" -m "Gloss Reader $version"
+git push -q origin main "$tag"
+echo "== pushed $tag; GitHub is building the release (Actions tab)"

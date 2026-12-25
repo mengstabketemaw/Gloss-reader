@@ -1,7 +1,6 @@
 import "foliate-js/view.js";
 import { Overlayer } from "foliate-js/overlayer.js";
 import { open as openDialog, ask } from "@tauri-apps/plugin-dialog";
-import { readFile } from "@tauri-apps/plugin-fs";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { onBackButtonPress } from "@tauri-apps/api/app";
 import type { PluginListener } from "@tauri-apps/api/core";
@@ -9,6 +8,7 @@ import * as api from "./api";
 import type { BookEntry, ExplainRequest, Note, Turn } from "./api";
 import { contextOf } from "./context";
 import { readerCSS, type Theme } from "./theme";
+import { checkForUpdate, currentVersion, installUpdate, isAndroid, onUpdateChange, update } from "./update";
 
 // ---------- helpers ----------
 
@@ -378,17 +378,17 @@ async function renderLibrary() {
       <div class="progress-bar"><div style="width:${book.progress * 100}%"></div></div>
       <button class="remove" title="Remove from library" aria-label="Remove">✕</button>`;
     if (book.hasCover) {
-      api
-        .readCover(book.id)
-        .then((buf) => {
-          const cover = card.querySelector(".cover") as HTMLElement;
-          const img = document.createElement("img");
-          img.alt = "";
-          img.src = URL.createObjectURL(new Blob([buf], { type: "image/jpeg" }));
+      void api.coverUrl(book.id).then((url) => {
+        if (!url) return;
+        const cover = card.querySelector(".cover") as HTMLElement;
+        const img = document.createElement("img");
+        img.alt = "";
+        img.onload = () => {
           cover.classList.add("has-image");
           cover.replaceChildren(img);
-        })
-        .catch(() => {});
+        };
+        img.src = url;
+      });
     }
     card.addEventListener("click", () => void openBook(book.id));
     card.addEventListener("keydown", (e) => {
@@ -408,17 +408,6 @@ async function renderLibrary() {
   }
 }
 
-function fileNameOf(path: string) {
-  const decoded = (() => {
-    try {
-      return decodeURIComponent(path);
-    } catch {
-      return path;
-    }
-  })();
-  return decoded.split(/[/\\:]/).pop() || "book.epub";
-}
-
 async function addBook() {
   const picked = await openDialog({
     multiple: false,
@@ -430,8 +419,9 @@ async function addBook() {
   const path = String(picked);
   toast("Adding book…");
   try {
-    const bytes = await readFile(path);
-    const entry = await api.importBook(bytes, fileNameOf(path));
+    // The Rust side reads the file: on Android the picker gives a content://
+    // address that only the fs plugin can open.
+    const entry = await api.importPath(path);
     await openBook(entry.id);
   } catch (e) {
     toast(`Couldn't add that book: ${errorText(e)}`, 6000);
@@ -565,8 +555,8 @@ async function openBook(id: string) {
   let file: File;
   try {
     entry = await api.getBook(id);
-    const buffer = await api.readBook(id);
-    file = new File([buffer], entry.fileName);
+    const bytes = await api.readBook(id);
+    file = new File([bytes as BlobPart], entry.fileName);
   } catch (e) {
     toast(`Couldn't open the book: ${errorText(e)}`, 6000);
     return;
@@ -1069,6 +1059,56 @@ async function runSearch(query: string) {
   }
   if (runId !== searchState.runId) return;
   status.textContent = count ? `${count} result${count > 1 ? "s" : ""}` : "No results.";
+}
+
+// ---------- updates (Android) ----------
+
+function showUpdate() {
+  const banner = $("#update-banner");
+  const text = $("#update-text");
+  const button = $<HTMLButtonElement>("#update-install");
+  banner.hidden = !update.url;
+  button.hidden = false;
+  button.disabled = false;
+  button.textContent = "Install";
+  if (update.error && update.phase === "failed") {
+    text.textContent = update.error;
+    button.textContent = "Try again";
+  } else if (update.phase === "downloading") {
+    text.textContent = `Downloading Gloss ${update.latest}… ${update.percent}%`;
+    button.disabled = true;
+  } else if (update.phase === "permission") {
+    text.textContent = "Allow installs from Gloss in the screen that opened, then tap Install again.";
+  } else if (update.phase === "installing") {
+    text.textContent = `Confirm the install of Gloss ${update.latest} in Android's installer.`;
+  } else {
+    text.textContent = `Gloss ${update.latest} is ready to install.`;
+  }
+  const checkBtn = $<HTMLButtonElement>("#check-update");
+  checkBtn.hidden = !isAndroid;
+  checkBtn.disabled = update.checking;
+  checkBtn.textContent = update.checking ? "Checking…" : "Check for updates";
+  const version = $("#app-version");
+  version.textContent = update.current ? `Gloss ${update.current}` : "";
+  if (isAndroid && update.checkedAt && !update.checking) {
+    version.textContent += update.error
+      ? ` · ${update.error}`
+      : update.url
+        ? ` · ${update.latest} is available`
+        : " · up to date";
+  }
+}
+
+onUpdateChange(showUpdate);
+$("#update-install").addEventListener("click", () => void installUpdate());
+$("#check-update").addEventListener("click", () => void checkForUpdate(true));
+void currentVersion().then(showUpdate);
+if (isAndroid) {
+  void checkForUpdate();
+  setInterval(() => void checkForUpdate(), 30 * 60 * 1000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") void checkForUpdate();
+  });
 }
 
 // ---------- start ----------

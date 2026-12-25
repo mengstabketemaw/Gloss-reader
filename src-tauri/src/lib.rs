@@ -1,7 +1,10 @@
+#[cfg(target_os = "android")]
+mod android;
 mod explain;
 mod library;
 mod settings;
 mod sync;
+mod update;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -11,7 +14,6 @@ pub fn run() {
         .manage(library::Library::default())
         .manage(explain::ExplainCache::default())
         .invoke_handler(tauri::generate_handler![
-            library::import_book,
             library::import_path,
             library::list_books,
             library::get_book,
@@ -23,11 +25,14 @@ pub fn run() {
             library::remove_book,
             library::save_cover,
             library::read_cover,
+            library::book_paths,
             settings::get_settings,
             settings::save_settings,
             explain::explain,
             sync::sync_now,
             sync::new_sync_code,
+            update::install_update,
+            update::update_state,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Gloss Reader");

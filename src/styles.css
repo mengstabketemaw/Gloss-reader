@@ -235,9 +235,15 @@ button.link {
 }
 
 .empty {
-  position: absolute;
-  inset: 120px 24px auto;
+  flex: 1;
+  padding: 32px 24px;
   text-align: center;
+}
+
+/* With no books, the grid takes no room, so the empty message sits under
+   the banner instead of over it. */
+.books:empty {
+  display: none;
 }
 
 /* Reader */
@@ -673,4 +679,16 @@ body.mobile .desktop-only {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.update-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+}
+
+.update-banner span {
+  flex: 1;
 }

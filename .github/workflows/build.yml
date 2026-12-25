@@ -66,11 +66,10 @@ jobs:
           java-version: 17
 
       # GitHub's Ubuntu runners come with the Android SDK and NDK installed.
-      - name: Use the runner's Android NDK
+      - name: Use the runner's Android SDK and NDK
         run: |
           echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
           echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
-          echo "SDK: $ANDROID_SDK_ROOT  NDK: $ANDROID_NDK_LATEST_HOME"
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -82,18 +81,38 @@ jobs:
 
       - run: npm ci
 
-      - name: Create the Android project
+      - name: Set up release signing
+        id: signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          npx tauri android init --ci
-          npx tauri icon assets/icon.png
+          mode=$(scripts/ci-android-signing.sh)
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          if [ "$mode" = unsigned ]; then
+            echo "::warning title=No signing key::The ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD and ANDROID_KEY_ALIAS secrets aren't set, so this run builds a larger debug APK instead of a signed release. See the README's Releases section."
+          fi
 
-      - name: Build the APK
-        # A debug build is signed with Android's debug key, so it installs
-        # directly on a phone. Release signing needs a keystore (see README).
-        run: npx tauri android build --apk --debug --target aarch64
+      - name: Build the signed release APK
+        if: steps.signing.outputs.mode == 'signed'
+        run: |
+          npx tauri android build --apk --target aarch64
+          apk=$(find src-tauri/gen/android/app/build/outputs/apk -name '*release*.apk' | head -1)
+          "$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)" verify "$apk"
+          mkdir -p out && cp "$apk" out/gloss-reader-release.apk
+          ls -lh out
+
+      - name: Build a debug APK (no signing key yet)
+        if: steps.signing.outputs.mode != 'signed'
+        run: |
+          npx tauri android build --apk --debug --target aarch64
+          mkdir -p out && cp "$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -1)" out/gloss-reader-debug.apk
+          ls -lh out
 
       - uses: actions/upload-artifact@v4
         with:
           name: gloss-reader-android
-          path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          path: out/*.apk
           if-no-files-found: error

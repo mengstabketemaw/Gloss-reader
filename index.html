@@ -20,6 +20,10 @@
         Add your Anthropic API key in Settings so Gloss can explain what you select.
         <button id="banner-settings" class="link">Open Settings</button>
       </div>
+      <div id="update-banner" class="banner update-banner" hidden>
+        <span id="update-text"></span>
+        <button id="update-install" class="primary">Install</button>
+      </div>
       <main id="books" class="books"></main>
       <div id="empty" class="empty" hidden>
         <p>Your library is empty.</p>
@@ -167,6 +171,10 @@
             <span id="sync-status" class="muted small"></span>
           </div>
         </fieldset>
+        <div class="row-inline">
+          <span id="app-version" class="muted small"></span>
+          <button id="check-update" type="button" class="link small" hidden>Check for updates</button>
+        </div>
         <div class="dialog-actions">
           <button id="clear-key" type="button" class="link">Remove key</button>
           <div class="spacer"></div>
