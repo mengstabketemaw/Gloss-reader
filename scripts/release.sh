@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Publish a release: bump the version, commit, tag and push. GitHub then
-# builds the signed APK and the AppImage and attaches them to a release, and
-# phones running Gloss offer the update.
+# Publish a release: bump the version, commit and push, then publish a GitHub
+# Release for it. GitHub then builds the signed APK and the AppImage and
+# attaches them to the release, and phones running Gloss offer the update.
 #
 #   scripts/release.sh 0.2.0
 #
-# Needs a clean tree on main, and the signing secrets set on the repo (see
-# the README). Every release must be signed with the same key.
+# Needs a clean tree on main, `gh` signed in, and the signing secrets set on
+# the repo (see the README). Every release must be signed with the same key.
 set -euo pipefail
 die() { echo "release: $*" >&2; exit 1; }
 
@@ -18,7 +18,8 @@ cd "$(dirname "$0")/.."
 
 [[ $(git branch --show-current) == main ]] || die "switch to main first"
 git diff --quiet && git diff --cached --quiet || die "commit or stash your changes first"
-git rev-parse -q --verify "refs/tags/$tag" >/dev/null && die "$tag already exists"
+gh auth status >/dev/null 2>&1 || die "gh isn't signed in (run: gh auth login)"
+gh release view "$tag" >/dev/null 2>&1 && die "$tag already exists"
 git fetch -q origin main
 [[ $(git rev-list --count HEAD..origin/main) == 0 ]] || die "origin/main has commits you don't; pull first"
 
@@ -39,6 +40,6 @@ npm install --package-lock-only --silent
 
 git add src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock package.json package-lock.json
 git commit -q -m "Release $tag"
-git tag -a "$tag" -m "Gloss Reader $version"
-git push -q origin main "$tag"
-echo "== pushed $tag; GitHub is building the release (Actions tab)"
+git push -q origin main
+gh release create "$tag" --target "$(git rev-parse HEAD)" --title "Gloss Reader $version" --generate-notes
+echo "== published $tag; GitHub is building the APK and AppImage for it (Actions tab)"

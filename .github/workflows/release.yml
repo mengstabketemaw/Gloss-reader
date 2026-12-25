@@ -1,39 +1,43 @@
 name: Release
 
-# Publishes a GitHub Release when a version tag (v1.2.3) is pushed, which
-# scripts/release.sh does. Phones running Gloss find it and offer to install.
+# Builds the signed APK and the AppImage for a GitHub Release when the release
+# is published (scripts/release.sh does that), and attaches them to it.
+# Phones running Gloss find the release and offer to install it.
 
 on:
-  push:
-    tags: ["v*"]
+  release:
+    types: [published]
 
 permissions:
   contents: write
 
+env:
+  TAG: ${{ github.event.release.tag_name }}
+
 jobs:
-  create:
-    name: Create the release
+  check:
+    name: Check the version
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.release.tag_name }}
       - name: Check the tag matches the app version
         run: |
           version=$(node -p "require('./src-tauri/tauri.conf.json').version")
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::The tag is $GITHUB_REF_NAME but tauri.conf.json says $version. Use scripts/release.sh, which updates both."
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::The release is $TAG but tauri.conf.json says $version. Use scripts/release.sh, which updates both."
             exit 1
           fi
-      - name: Create the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --title "Gloss Reader ${GITHUB_REF_NAME#v}" --generate-notes
 
   android:
     name: Signed APK
-    needs: create
+    needs: check
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.release.tag_name }}
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -68,16 +72,18 @@ jobs:
           npx tauri android build --apk --target aarch64
           apk=$(find src-tauri/gen/android/app/build/outputs/apk -name '*release*.apk' | head -1)
           "$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)" verify "$apk"
-          out="gloss-reader-${GITHUB_REF_NAME#v}.apk"
+          out="gloss-reader-${TAG#v}.apk"
           cp "$apk" "$out"
-          gh release upload "$GITHUB_REF_NAME" "$out"
+          gh release upload "$TAG" "$out"
 
   linux:
     name: AppImage
-    needs: create
+    needs: check
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.release.tag_name }}
       - name: Install system libraries
         run: |
           sudo apt-get update
@@ -93,4 +99,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           npx tauri build --bundles appimage
-          gh release upload "$GITHUB_REF_NAME" src-tauri/target/release/bundle/appimage/*.AppImage
+          gh release upload "$TAG" src-tauri/target/release/bundle/appimage/*.AppImage

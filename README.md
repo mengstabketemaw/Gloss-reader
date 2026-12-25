@@ -37,9 +37,9 @@ repo's secrets.
    | `ANDROID_KEY_ALIAS` | the key's alias (`gloss` if `android-key.sh` made it) |
    | `ANDROID_KEY_PASSWORD` | the key's own password (often the same) |
 
-3. Publish a version: `scripts/release.sh 0.2.0`. It bumps the version,
-   commits, tags and pushes; GitHub then builds the signed APK and the
-   AppImage and attaches them to the release.
+3. Publish a version: `scripts/release.sh 0.3.0` (needs `gh` signed in). It
+   bumps the version, commits and pushes, and publishes a GitHub Release;
+   GitHub then builds the signed APK and the AppImage and attaches them.
 
 Without the secrets, the push builds fall back to a debug APK with a warning,
 and a release fails with an error that names the missing secrets. A debug APK
