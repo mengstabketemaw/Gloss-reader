@@ -692,3 +692,220 @@ body.mobile .desktop-only {
 .update-banner span {
   flex: 1;
 }
+
+/* Settings: header and tabs */
+.dialog-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--border);
+  margin: -4px -20px 0;
+  padding: 0 16px;
+}
+
+.tabs [role="tab"] {
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  padding: 10px 14px;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.tabs [role="tab"][aria-selected="true"] {
+  color: var(--fg);
+  border-bottom-color: var(--accent);
+}
+
+.tab-panel,
+.provider-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.tab-panel[hidden],
+.provider-fields[hidden] {
+  display: none;
+}
+
+.tab-panel p {
+  margin: 0;
+}
+
+/* On phones, Settings takes the whole screen, with its buttons at the bottom. */
+@media (max-width: 720px) {
+  #settings-dialog {
+    width: 100vw;
+    max-width: 100vw;
+    height: 100dvh;
+    max-height: 100dvh;
+    margin: 0;
+    border: none;
+    border-radius: 0;
+  }
+
+  #settings-dialog form {
+    height: 100%;
+    max-height: 100%;
+    box-sizing: border-box;
+    padding-top: max(16px, env(safe-area-inset-top));
+    padding-bottom: max(16px, env(safe-area-inset-bottom));
+  }
+
+  #settings-dialog .tab-panel {
+    flex: 1;
+    overflow-y: auto;
+  }
+}
+
+/* Full-screen reading on phones: the bars float over the page and slide
+   away, so hiding them doesn't move the text. */
+#reader.immersive .bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 15;
+  transition:
+    transform 0.2s ease,
+    opacity 0.2s ease;
+}
+
+#reader.immersive header.bar {
+  top: 0;
+}
+
+#reader.immersive .bar.footer {
+  bottom: 0;
+}
+
+#reader.immersive.chrome-hidden header.bar {
+  transform: translateY(-100%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+#reader.immersive.chrome-hidden .bar.footer {
+  transform: translateY(100%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+#reader.immersive.chrome-hidden .explain-button {
+  bottom: calc(24px + env(safe-area-inset-bottom));
+}
+
+/* Find books */
+.screen-title {
+  margin: 0;
+  font-size: 1.15em;
+}
+
+.source-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 12px 12px 0;
+}
+
+.chip {
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 0.9em;
+}
+
+.chip[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: var(--accent);
+}
+
+.add-chip {
+  border-style: dashed;
+}
+
+.source-about {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
+
+.source-search {
+  padding: 10px 12px 0;
+}
+
+.source-status {
+  padding: 8px 14px 0;
+  min-height: 1em;
+}
+
+.source-results {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.source-result {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.result-cover {
+  width: 44px;
+  height: 64px;
+  flex: none;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.result-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.result-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.result-meta .title {
+  font-weight: 600;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.source-more {
+  display: flex;
+  justify-content: center;
+  padding: 0 12px max(12px, env(safe-area-inset-bottom));
+}
+
+.source-more button[hidden] {
+  display: none;
+}
+
+#library header .primary,
+#find-books {
+  white-space: nowrap;
+}
+
+.source-search {
+  border-top: none;
+}

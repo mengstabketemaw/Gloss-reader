@@ -8,10 +8,19 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("content-length", 0)))
         with open(LOG, "a") as f:
-            f.write(json.dumps({"path": self.path, "beta": self.headers.get("anthropic-beta"), "body": json.loads(body)}) + "\n")
+            f.write(json.dumps({"path": self.path, "beta": self.headers.get("anthropic-beta"), "gkey": self.headers.get("x-goog-api-key"), "body": json.loads(body)}) + "\n")
         self.send_response(200)
         self.send_header("content-type", "text/event-stream")
         self.end_headers()
+        if ":streamGenerateContent" in self.path:
+            # Gemini's streaming answer: one JSON object per SSE data line.
+            for c in ["Gemini says: ", "Austen is being **ironic** here."]:
+                time.sleep(0.1)
+                chunk = {"candidates": [{"content": {"role": "model", "parts": [{"text": c}]}}]}
+                self.wfile.write(f"data: {json.dumps(chunk)}\r\n\r\n".encode()); self.wfile.flush()
+            done = {"candidates": [{"content": {"role": "model", "parts": [{"text": ""}]}, "finishReason": "STOP"}], "modelVersion": "gemini-2.5-flash-lite"}
+            self.wfile.write(f"data: {json.dumps(done)}\r\n\r\n".encode()); self.wfile.flush()
+            return
         def ev(name, data):
             self.wfile.write(f"event: {name}\ndata: {json.dumps(data)}\n\n".encode()); self.wfile.flush()
         ev("message_start", {"type": "message_start", "message": {"id": "msg_test", "type": "message", "role": "assistant", "model": "claude-opus-5-6", "content": [], "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 50, "output_tokens": 1}}})

@@ -55,7 +55,7 @@ pub enum ExplainEvent {
     Error { message: String },
 }
 
-fn system_prompt(language: &str) -> String {
+pub(crate) fn system_prompt(language: &str) -> String {
     format!(
         "You are a reading companion inside an e-book reader. The reader has selected \
 some text and wants to understand what it means here, in this book.
@@ -74,7 +74,7 @@ Write your answer in {language}. Follow-up questions are about the same selectio
     )
 }
 
-fn first_message(req: &ExplainRequest) -> String {
+pub(crate) fn first_message(req: &ExplainRequest) -> String {
     let mut book = req.book_title.trim().to_string();
     if !req.author.trim().is_empty() {
         book.push_str(" by ");
@@ -93,8 +93,10 @@ fn first_message(req: &ExplainRequest) -> String {
 
 fn cache_key(req: &ExplainRequest, s: &settings::Settings) -> String {
     let mut h = Sha256::new();
+    let model = if s.provider == "gemini" { &s.gemini_model } else { &s.model };
     for part in [
-        &s.model,
+        &s.provider,
+        model,
         &s.effort,
         &s.language,
         &req.book_title,
@@ -154,12 +156,25 @@ pub async fn explain(
         let hit = cache.0.lock().ok().and_then(|c| c.get(&key).cloned());
         if let Some(text) = hit {
             send(ExplainEvent::Replace { text });
-            send(ExplainEvent::Done { cached: true, model: s.model.clone() });
+            let model = if s.provider == "gemini" { &s.gemini_model } else { &s.model };
+            send(ExplainEvent::Done { cached: true, model: model.clone() });
             return Ok(());
         }
     }
 
-    match stream_answer(&s, &request, &send).await {
+    let result = if s.provider == "gemini" {
+        crate::gemini::stream_answer(
+            &s,
+            &system_prompt(&s.language),
+            &first_message(&request),
+            &request,
+            &send,
+        )
+        .await
+    } else {
+        stream_answer(&s, &request, &send).await
+    };
+    match result {
         Ok((text, model)) => {
             if request.follow_ups.is_empty() && !text.is_empty() {
                 if let Ok(mut c) = cache.0.lock() {

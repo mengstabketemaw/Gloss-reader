@@ -26,7 +26,12 @@ export interface BookEntry {
   progressUpdatedAt: number;
 }
 
+export type Provider = "claude" | "gemini";
+
 export interface Settings {
+  provider: Provider;
+  hasGeminiKey: boolean;
+  geminiModel: string;
   hasApiKey: boolean;
   apiKeyHint: string;
   model: string;
@@ -139,7 +144,10 @@ export const saveCover = (id: string, jpeg: Uint8Array) =>
 export const getSettings = () => invoke<Settings>("get_settings");
 
 export const saveSettings = (update: {
+  provider?: Provider;
   apiKey: string | null;
+  geminiKey?: string | null;
+  geminiModel?: string | null;
   model: string;
   effort: string;
   language: string;
@@ -158,3 +166,16 @@ export function explain(request: ExplainRequest, onEvent: (e: ExplainEvent) => v
   channel.onmessage = onEvent;
   return invoke<void>("explain", { request, onEvent: channel });
 }
+
+/** Downloads a book from a book source and adds it to the library. */
+export const importUrl = (url: string, name: string) =>
+  invoke<BookEntry>("import_url", { url, name });
+
+/** A search result's cover, fetched by the app, as a blob URL. */
+export async function remoteImage(url: string): Promise<string> {
+  const bytes = toBytes(await invoke("fetch_image", { url }));
+  return URL.createObjectURL(new Blob([bytes as BlobPart]));
+}
+
+/** Android: hides or shows the status and navigation bars. */
+export const setFullscreen = (on: boolean) => invoke<void>("set_fullscreen", { on });

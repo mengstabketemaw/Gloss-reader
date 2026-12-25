@@ -9,6 +9,7 @@ import type { BookEntry, ExplainRequest, Note, Turn } from "./api";
 import { contextOf } from "./context";
 import { readerCSS, type Theme } from "./theme";
 import { checkForUpdate, currentVersion, installUpdate, isAndroid, onUpdateChange, update } from "./update";
+import { addCatalog, allSources, removeCatalog, type BookResult, type BookSource } from "./sources";
 
 // ---------- helpers ----------
 
@@ -118,24 +119,69 @@ function applyLook() {
 
 let settings: api.Settings | null = null;
 
+/** Whether the chosen Explain provider has a key. */
+const hasKey = (s = settings) => !!s && (s.provider === "gemini" ? s.hasGeminiKey : s.hasApiKey);
+
+function showKeyBanner() {
+  const banner = $("#key-banner");
+  banner.hidden = !settings || hasKey();
+  $("#key-banner-text").textContent =
+    settings?.provider === "gemini"
+      ? "Add your Gemini API key in Settings so Gloss can explain what you select."
+      : "Add an Anthropic or Gemini API key in Settings so Gloss can explain what you select.";
+}
+
 async function refreshSettings() {
   try {
     settings = await api.getSettings();
   } catch (e) {
     console.error(e);
   }
-  $("#key-banner").hidden = !settings || settings.hasApiKey;
+  showKeyBanner();
 }
 
-async function openSettings() {
+function selectTab(name: string) {
+  document.querySelectorAll<HTMLButtonElement>("#settings-dialog [role=tab]").forEach((t) => {
+    t.setAttribute("aria-selected", String(t.dataset.tab === name));
+  });
+  document.querySelectorAll<HTMLElement>("#settings-dialog .tab-panel").forEach((p) => {
+    p.hidden = p.dataset.panel !== name;
+  });
+}
+
+document.querySelectorAll<HTMLButtonElement>("#settings-dialog [role=tab]").forEach((t) =>
+  t.addEventListener("click", () => selectTab(t.dataset.tab!)),
+);
+
+function showProviderFields() {
+  const provider = $<HTMLSelectElement>("#provider").value;
+  document.querySelectorAll<HTMLElement>("#settings-dialog .provider-fields").forEach((f) => {
+    f.hidden = f.dataset.provider !== provider;
+  });
+}
+
+$("#provider").addEventListener("change", showProviderFields);
+
+async function openSettings(tab = "ai") {
   await refreshSettings();
   const s = settings;
+  $<HTMLSelectElement>("#provider").value = s?.provider ?? "claude";
+  showProviderFields();
   const key = $<HTMLInputElement>("#api-key");
   key.value = "";
   key.placeholder = s?.hasApiKey ? `Saved (${s.apiKeyHint}). Type to replace.` : "sk-ant-…";
   $("#api-key-status").textContent = s?.hasApiKey
     ? "A key is saved on this device."
     : "No key saved yet. Create one at platform.claude.com.";
+  $("#clear-key").hidden = !s?.hasApiKey;
+  const geminiKey = $<HTMLInputElement>("#gemini-key");
+  geminiKey.value = "";
+  geminiKey.placeholder = s?.hasGeminiKey ? "Saved. Type to replace." : "AIza…";
+  $("#gemini-key-status").textContent = s?.hasGeminiKey
+    ? "A key is saved on this device."
+    : "No key saved yet. Create one at aistudio.google.com.";
+  $("#clear-gemini-key").hidden = !s?.hasGeminiKey;
+  $<HTMLInputElement>("#gemini-model").value = s?.geminiModel ?? "";
   $<HTMLInputElement>("#language").value = s?.language ?? "English";
   $<HTMLInputElement>("#model").value = s?.model ?? "";
   $<HTMLSelectElement>("#effort").value = s?.effort ?? "low";
@@ -145,22 +191,28 @@ async function openSettings() {
   syncKey.placeholder = s?.hasSyncKey ? "Saved. Type to replace." : "eyJ…";
   $<HTMLInputElement>("#sync-code").value = s?.syncCode ?? "";
   showSyncStatus();
+  selectTab(tab);
   $<HTMLDialogElement>("#settings-dialog").showModal();
 }
 
-async function storeSettings(apiKey: string | null, quiet = false) {
-  const syncKey = $<HTMLInputElement>("#sync-key").value.trim();
+/** Saves the Settings form. A key left blank keeps the saved one; "" removes it. */
+async function storeSettings(keys: { apiKey?: string; geminiKey?: string } = {}, quiet = false) {
+  const typed = (id: string) => $<HTMLInputElement>(id).value.trim() || null;
+  const syncKey = typed("#sync-key");
   try {
     settings = await api.saveSettings({
-      apiKey,
+      provider: $<HTMLSelectElement>("#provider").value as api.Provider,
+      apiKey: keys.apiKey ?? typed("#api-key"),
+      geminiKey: keys.geminiKey ?? typed("#gemini-key"),
+      geminiModel: $<HTMLInputElement>("#gemini-model").value,
       model: $<HTMLInputElement>("#model").value,
       effort: $<HTMLSelectElement>("#effort").value,
       language: $<HTMLInputElement>("#language").value,
       syncUrl: $<HTMLInputElement>("#sync-url").value,
-      syncKey: syncKey ? syncKey : null,
+      syncKey,
       syncCode: $<HTMLInputElement>("#sync-code").value,
     });
-    $("#key-banner").hidden = settings.hasApiKey;
+    showKeyBanner();
     if (!quiet) toast("Settings saved");
     if (settings.syncReady) scheduleSync(0);
     return true;
@@ -173,13 +225,17 @@ async function storeSettings(apiKey: string | null, quiet = false) {
 $("#settings-form").addEventListener("submit", (e) => {
   const submitter = (e as SubmitEvent).submitter as HTMLButtonElement | null;
   if (submitter?.value !== "save") return;
-  const key = $<HTMLInputElement>("#api-key").value.trim();
-  void storeSettings(key ? key : null);
+  void storeSettings();
 });
 
 $("#clear-key").addEventListener("click", async () => {
   $<HTMLDialogElement>("#settings-dialog").close();
-  await storeSettings("");
+  await storeSettings({ apiKey: "" });
+});
+
+$("#clear-gemini-key").addEventListener("click", async () => {
+  $<HTMLDialogElement>("#settings-dialog").close();
+  await storeSettings({ geminiKey: "" });
 });
 
 for (const id of ["#library-settings", "#reader-settings", "#banner-settings"]) {
@@ -299,8 +355,7 @@ $("#new-sync-code").addEventListener("click", async () => {
 });
 
 $("#sync-now").addEventListener("click", async () => {
-  const key = $<HTMLInputElement>("#api-key").value.trim();
-  if (!(await storeSettings(key ? key : null, true))) return;
+  if (!(await storeSettings({}, true))) return;
   if (!settings?.syncReady) {
     $("#sync-status").textContent = "Fill in all three fields first.";
     return;
@@ -329,8 +384,10 @@ async function catchBackButton(on: boolean) {
   if (on && !backListener) {
     backListener = await onBackButtonPress(() => {
       const panelOpen = PANELS.some((p) => !$(p).hidden) || !$("#look-menu").hidden;
-      if ($<HTMLDialogElement>("#settings-dialog").open) $<HTMLDialogElement>("#settings-dialog").close();
+      const dialog = document.querySelector<HTMLDialogElement>("dialog[open]");
+      if (dialog) dialog.close("cancel");
       else if (panelOpen) hidePanels();
+      else if (!$("#reader").hidden && isMobile && $("#reader").classList.contains("chrome-hidden")) setChrome(true);
       else void showLibrary();
     }).catch(() => null);
   } else if (!on && backListener) {
@@ -344,6 +401,7 @@ async function showLibrary() {
   closeReader();
   void catchBackButton(false);
   $("#reader").hidden = true;
+  $("#sources").hidden = true;
   $("#library").hidden = false;
   await renderLibrary();
   scheduleSync(1000);
@@ -507,7 +565,62 @@ const reader: {
   saveTimer?: number;
   /** Saved notes, with the section each one is in. */
   notes: { note: Note; index: number }[];
-} = { view: null, entry: null, title: "", author: "", selected: null, notes: [] };
+  /** When a note highlight was last tapped, so that tap doesn't also turn the page. */
+  annotationAt: number;
+} = { view: null, entry: null, title: "", author: "", selected: null, notes: [], annotationAt: 0 };
+
+// ---------- full screen (phones) ----------
+// While reading on a phone, Android's status and navigation bars are hidden
+// and so are Gloss's own bars. A tap in the middle of the page brings Gloss's
+// bars back; a swipe from the screen edge shows Android's for a moment.
+
+function setChrome(visible: boolean) {
+  $("#reader").classList.toggle("chrome-hidden", !visible);
+  if (!visible) $("#look-menu").hidden = true;
+}
+
+function enterImmersive() {
+  if (!isMobile) return;
+  $("#reader").classList.add("immersive");
+  setChrome(false);
+  void api.setFullscreen(true).catch(() => {});
+  if (!localStorage.getItem("tapHintShown")) {
+    localStorage.setItem("tapHintShown", "1");
+    toast("Tap the middle of the page for the menu. Tap the sides to turn pages.", 5000);
+  }
+}
+
+function leaveImmersive() {
+  if (!isMobile) return;
+  $("#reader").classList.remove("immersive", "chrome-hidden");
+  void api.setFullscreen(false).catch(() => {});
+}
+
+document.addEventListener("visibilitychange", () => {
+  // Android can bring its bars back while Gloss is in the background.
+  if (document.visibilityState === "visible" && isMobile && reader.view) void api.setFullscreen(true).catch(() => {});
+});
+
+/** Whether a panel or the text menu is open. */
+const popupOpen = () => PANELS.some((p) => !$(p).hidden) || !$("#look-menu").hidden;
+
+// A tap anywhere outside a panel or menu closes it.
+document.addEventListener("pointerdown", (e) => {
+  const target = e.target as Element | null;
+  if (!target || $("#reader").hidden || target.closest("dialog")) return;
+  if (!$("#look-menu").hidden && !target.closest("#look-menu, #look-button")) $("#look-menu").hidden = true;
+  if (PANELS.some((p) => !$(p).hidden) && !target.closest(".panel, #reader header, #explain-button")) hidePanels();
+});
+
+// A tap on a dialog's dimmed backdrop closes it.
+document.querySelectorAll("dialog").forEach((dialog) =>
+  dialog.addEventListener("click", (e) => {
+    if (e.target !== dialog) return;
+    const r = dialog.getBoundingClientRect();
+    const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+    if (!inside) dialog.close("cancel");
+  }),
+);
 
 async function sectionOf(cfi: string): Promise<number> {
   try {
@@ -526,6 +639,7 @@ async function showNoteHighlights(notes: Note[]) {
 }
 
 function closeReader() {
+  if (reader.view) leaveImmersive();
   hidePanels();
   $("#explain-button").hidden = true;
   reader.selected = null;
@@ -563,8 +677,10 @@ async function openBook(id: string) {
   }
 
   $("#library").hidden = true;
+  $("#sources").hidden = true;
   $("#reader").hidden = false;
   void catchBackButton(true);
+  enterImmersive();
 
   const view = document.createElement("foliate-view") as FoliateView;
   $("#view-host").append(view);
@@ -580,6 +696,7 @@ async function openBook(id: string) {
     e.detail.draw(Overlayer.highlight, { color: NOTE_COLOR });
   }) as EventListener);
   view.addEventListener("show-annotation", ((e: CustomEvent<{ value: string }>) => {
+    reader.annotationAt = Date.now();
     void openNotes(e.detail.value);
   }) as EventListener);
 
@@ -627,6 +744,34 @@ async function openBook(id: string) {
 function onSectionLoad(e: CustomEvent<{ doc: Document; index: number }>) {
   const { doc, index } = e.detail;
   doc.addEventListener("keydown", onKey);
+
+  // Taps on the page: the sides turn pages, the middle shows or hides the
+  // bars on a phone. A tap that closes a panel or clears a selection does
+  // only that.
+  const down = { x: 0, y: 0, busy: false };
+  doc.addEventListener("pointerdown", (ev) => {
+    down.x = ev.clientX;
+    down.y = ev.clientY;
+    down.busy = reader.selected !== null || popupOpen();
+    if (popupOpen()) hidePanels();
+  });
+  doc.addEventListener("click", (ev) => {
+    if (down.busy || Math.hypot(ev.clientX - down.x, ev.clientY - down.y) > 12) return;
+    if ((ev.target as Element | null)?.closest?.("a, button, input, select, textarea")) return;
+    if (doc.getSelection()?.toString().trim()) return;
+    const frame = doc.defaultView?.frameElement as HTMLElement | null | undefined;
+    const x = (frame?.getBoundingClientRect().left ?? 0) + ev.clientX;
+    const at = Date.now();
+    setTimeout(() => {
+      if (reader.annotationAt >= at - 50) return;
+      const v = reader.view;
+      if (!v) return;
+      const w = window.innerWidth;
+      if (x < w * 0.3) void v.goLeft();
+      else if (x > w * 0.7) void v.goRight();
+      else if (isMobile) setChrome($("#reader").classList.contains("chrome-hidden"));
+    }, 0);
+  });
   doc.addEventListener("selectionchange", () => {
     const sel = doc.getSelection();
     if (sel && !sel.isCollapsed && sel.rangeCount && sel.toString().trim()) {
@@ -848,7 +993,7 @@ async function startExplain() {
   const ctx = contextOf(sel.range);
   if (!ctx.selection) return;
 
-  if (settings && !settings.hasApiKey) await refreshSettings();
+  if (settings && !hasKey()) await refreshSettings();
 
   const chapter = view.lastLocation?.tocItem?.label?.trim() ?? "";
   let cfi: string | null = null;
@@ -1060,6 +1205,196 @@ async function runSearch(query: string) {
   if (runId !== searchState.runId) return;
   status.textContent = count ? `${count} result${count > 1 ? "s" : ""}` : "No results.";
 }
+
+// ---------- find books (book sources) ----------
+
+const finder: {
+  source: BookSource | null;
+  query: string;
+  next?: string;
+  runId: number;
+  covers: string[];
+} = { source: null, query: "", runId: 0, covers: [] };
+
+function renderSourcePicker() {
+  const picker = $("#source-picker");
+  picker.innerHTML = "";
+  const sources = allSources();
+  const wanted = localStorage.getItem("bookSource");
+  finder.source = sources.find((s) => s.id === wanted) ?? sources[0];
+  for (const source of sources) {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "chip";
+    chip.textContent = source.name;
+    chip.title = source.description;
+    chip.setAttribute("aria-pressed", String(source.id === finder.source.id));
+    chip.addEventListener("click", () => {
+      localStorage.setItem("bookSource", source.id);
+      renderSourcePicker();
+      void startSourceSearch();
+    });
+    picker.append(chip);
+  }
+  const add = document.createElement("button");
+  add.type = "button";
+  add.className = "chip add-chip";
+  add.textContent = "+ Add catalog";
+  add.addEventListener("click", () => {
+    $<HTMLInputElement>("#catalog-name").value = "";
+    $<HTMLInputElement>("#catalog-url").value = "";
+    $<HTMLDialogElement>("#catalog-dialog").showModal();
+  });
+  picker.append(add);
+  const about = document.createElement("div");
+  about.className = "source-about muted small";
+  about.textContent = finder.source.description;
+  if (finder.source.removable) {
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "link small";
+    remove.textContent = "Remove this catalog";
+    const source = finder.source;
+    remove.addEventListener("click", async () => {
+      if (!(await ask(`Remove the catalog "${source.name}"?`, { title: "Remove catalog", kind: "warning" }))) return;
+      removeCatalog(source.id);
+      localStorage.removeItem("bookSource");
+      renderSourcePicker();
+      clearSourceResults("");
+    });
+    about.append(" ", remove);
+  }
+  picker.append(about);
+}
+
+function clearSourceResults(status: string) {
+  finder.runId++;
+  for (const url of finder.covers) URL.revokeObjectURL(url);
+  finder.covers = [];
+  finder.next = undefined;
+  $("#source-results").innerHTML = "";
+  $("#source-more").hidden = true;
+  $("#source-status").textContent = status;
+}
+
+async function showSources() {
+  closeReader();
+  $("#library").hidden = true;
+  $("#reader").hidden = true;
+  $("#sources").hidden = false;
+  void catchBackButton(true);
+  renderSourcePicker();
+  if (!$("#source-results").childElementCount) void startSourceSearch();
+}
+
+/** Searches the chosen source. Project Gutenberg lists popular books when the box is empty. */
+async function startSourceSearch() {
+  const source = finder.source;
+  if (!source) return;
+  finder.query = $<HTMLInputElement>("#source-query").value.trim();
+  if (!finder.query && source.id !== "gutenberg") {
+    clearSourceResults("Type a title or author to search.");
+    return;
+  }
+  clearSourceResults(finder.query ? "Searching…" : "Loading popular books…");
+  await loadSourcePage();
+}
+
+async function loadSourcePage(cursor?: string) {
+  const source = finder.source!;
+  const runId = finder.runId;
+  const more = $<HTMLButtonElement>("#source-more");
+  more.disabled = true;
+  try {
+    const page = await source.search(finder.query, cursor);
+    if (runId !== finder.runId) return;
+    finder.next = page.next;
+    for (const result of page.results) $("#source-results").append(resultRow(result));
+    const count = $("#source-results").childElementCount;
+    $("#source-status").textContent = count
+      ? finder.query
+        ? ""
+        : "Popular on Project Gutenberg"
+      : "Nothing found. Try other words.";
+  } catch (e) {
+    if (runId !== finder.runId) return;
+    $("#source-status").textContent = `Couldn't search ${source.name}: ${errorText(e)}`;
+  } finally {
+    if (runId === finder.runId) {
+      more.disabled = false;
+      more.hidden = !finder.next;
+    }
+  }
+}
+
+function resultRow(result: BookResult) {
+  const row = document.createElement("div");
+  row.className = "source-result";
+  row.innerHTML = `
+    <div class="result-cover" style="background:${coverColor(result.id)}"></div>
+    <div class="result-meta">
+      <div class="title">${escapeHTML(result.title)}</div>
+      <div class="muted small">${escapeHTML(result.author || "Unknown author")} · ${escapeHTML(result.format)}</div>
+    </div>
+    <button class="primary">Add</button>`;
+  if (result.cover) {
+    const runId = finder.runId;
+    void api
+      .remoteImage(result.cover)
+      .then((url) => {
+        if (runId !== finder.runId) return URL.revokeObjectURL(url);
+        finder.covers.push(url);
+        const img = document.createElement("img");
+        img.alt = "";
+        img.onload = () => row.querySelector(".result-cover")!.replaceChildren(img);
+        img.src = url;
+      })
+      .catch(() => {});
+  }
+  const button = row.querySelector("button")!;
+  let added: BookEntry | null = null;
+  button.addEventListener("click", async () => {
+    if (added) return void openBook(added.id);
+    button.disabled = true;
+    button.textContent = "Adding…";
+    try {
+      const { url, name } = await result.download();
+      added = await api.importUrl(url, name);
+      button.textContent = "Read";
+      button.classList.remove("primary");
+      toast(`Added "${result.title}" to your library`);
+    } catch (e) {
+      button.textContent = "Add";
+      toast(`Couldn't add that book: ${errorText(e)}`, 6000);
+    } finally {
+      button.disabled = false;
+    }
+  });
+  return row;
+}
+
+$("#find-books").addEventListener("click", () => void showSources());
+$("#sources-back").addEventListener("click", () => void showLibrary());
+$("#source-search").addEventListener("submit", (e) => {
+  e.preventDefault();
+  void startSourceSearch();
+});
+$("#source-more").addEventListener("click", () => {
+  if (finder.next) void loadSourcePage(finder.next);
+});
+$("#catalog-form").addEventListener("submit", (e) => {
+  const submitter = (e as SubmitEvent).submitter as HTMLButtonElement | null;
+  if (submitter?.value !== "save") return;
+  try {
+    const catalog = addCatalog($<HTMLInputElement>("#catalog-name").value, $<HTMLInputElement>("#catalog-url").value);
+    localStorage.setItem("bookSource", catalog.id);
+    renderSourcePicker();
+    void startSourceSearch();
+  } catch (err) {
+    e.preventDefault();
+    toast(errorText(err), 5000);
+  }
+});
 
 // ---------- updates (Android) ----------
 

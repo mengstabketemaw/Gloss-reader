@@ -156,7 +156,7 @@ fn extension(name: &str) -> String {
 
 /// Copies a book into the library and returns its entry. Books are keyed by
 /// a hash of their bytes, so adding the same file twice reopens it.
-fn import_bytes(
+pub(crate) fn import_bytes(
     app: &AppHandle,
     lib: &Library,
     bytes: &[u8],

@@ -1,6 +1,7 @@
 // Drives the real Gloss Reader binary through tauri-driver (WebDriver).
 import { writeFileSync } from "node:fs";
-const [, , BIN, EPUB, SHOTS, PDF] = process.argv;
+import { readFileSync } from "node:fs";
+const [, , BIN, EPUB, SHOTS, PDF, LOG] = process.argv;
 const W = "http://127.0.0.1:4444";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -204,6 +205,107 @@ try {
   await waitFor(`return !!document.querySelector('.cover.has-image img')`, "PDF cover", 8000);
   check(true, "the library shows the PDF's first page as its cover");
   await shot("12-library-covers");
+
+  // Settings: tabs, and a tap on the backdrop closes it.
+  await run(`document.querySelector('#library-settings').click()`);
+  await waitFor(`return document.querySelector('#settings-dialog').open`, "settings dialog");
+  check(await run(`return !document.querySelector('[data-panel=ai]').hidden && document.querySelector('[data-panel=sync]').hidden`), "Settings opens on the AI tab");
+  await run(`document.querySelector('[data-tab=sync]').click()`);
+  check(await run(`return document.querySelector('[data-panel=ai]').hidden && !document.querySelector('[data-panel=sync]').hidden`), "the Sync tab shows only the sync settings");
+  await shot("13-settings-sync-tab");
+  await run(`document.querySelector('#settings-dialog').dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 3, clientY: 3 }))`);
+  check(await run(`return !document.querySelector('#settings-dialog').open`), "a tap outside Settings closes it");
+
+  // Gemini as the Explain provider.
+  await run(`document.querySelector('#library-settings').click()`);
+  await waitFor(`return document.querySelector('#settings-dialog').open`, "settings dialog again");
+  await run(`const p = document.querySelector('#provider'); p.value = 'gemini'; p.dispatchEvent(new Event('change'));`);
+  check(await run(`return !document.querySelector('.provider-fields[data-provider=gemini]').hidden && document.querySelector('.provider-fields[data-provider=claude]').hidden`), "choosing Gemini shows the Gemini fields");
+  await run(`document.querySelector('#gemini-key').value = 'test-gemini-key'; document.querySelector('#save-settings').click();`);
+  await waitFor(`return !document.querySelector('#settings-dialog').open`, "settings closed");
+  const s2 = await runAsync(`const done = arguments[arguments.length-1]; window.__TAURI_INTERNALS__.invoke('get_settings').then(done);`);
+  check(s2.provider === "gemini" && s2.hasGeminiKey && s2.geminiModel === "gemini-2.5-flash-lite", `Gemini is saved as the provider (${JSON.stringify({ p: s2.provider, k: s2.hasGeminiKey, m: s2.geminiModel })})`);
+  await shot("14-gemini-settings");
+  await run(`[...document.querySelectorAll('.book')].find(b => b.textContent.includes('Pride')).click()`);
+  await waitFor(`const v = document.querySelector('foliate-view'); return !!(v && v.lastLocation && v.renderer.getContents()[0])`, "book open", 20000);
+  await sleep(800);
+  await run(`
+    const { doc } = document.querySelector('foliate-view').renderer.getContents()[0];
+    const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+    let node; while ((node = walker.nextNode()) && !node.data.includes('Bennet')) {}
+    const start = node.data.indexOf('Bennet');
+    const r = doc.createRange(); r.setStart(node, start); r.setEnd(node, start + 'Bennet'.length);
+    const sel = doc.getSelection(); sel.removeAllRanges(); sel.addRange(r);`);
+  await waitFor(`return !document.querySelector('#explain-button').hidden`, "explain button (Gemini)", 3000);
+  await run(`document.querySelector('#explain-button').click()`);
+  const gAnswer = await waitFor(`const a = document.querySelector('#explain-thread .answer'); return a && !a.classList.contains('streaming') && a.textContent.length > 10 && a.textContent`, "Gemini answer", 15000);
+  check(gAnswer.includes("Gemini says"), `the explanation comes from Gemini (${gAnswer.slice(0, 50)})`);
+  const geminiCall = readFileSync(LOG, "utf8").trim().split("\n").map((l) => JSON.parse(l)).find((r) => r.path.includes(":streamGenerateContent"));
+  check(!!geminiCall && geminiCall.gkey === "test-gemini-key" && geminiCall.path.includes("gemini-2.5-flash-lite") && !!geminiCall.body.systemInstruction, "Gloss calls Gemini with the saved key and model");
+  await shot("15-gemini-explain");
+
+  // Taps outside a panel or menu close it, inside the page too.
+  await run(`
+    const { doc } = document.querySelector('foliate-view').renderer.getContents()[0];
+    doc.getSelection().removeAllRanges();
+    doc.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 50, clientY: 50 }));`);
+  check(await run(`return document.querySelector('#explain-panel').hidden`), "a tap on the page closes the explanation");
+  await run(`document.querySelector('#toc-button').click()`);
+  check(await run(`return !document.querySelector('#toc-panel').hidden`), "contents panel opens");
+  await run(`document.querySelector('#view-host').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))`);
+  check(await run(`return document.querySelector('#toc-panel').hidden`), "a tap outside the contents panel closes it");
+  await run(`document.querySelector('#look-button').click()`);
+  await run(`document.querySelector('#view-host').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))`);
+  check(await run(`return document.querySelector('#look-menu').hidden`), "a tap outside the text menu closes it");
+
+  // A tap on the left side of the page turns back a page (the book is open at its end).
+  await sleep(300);
+  const before = await run(`return document.querySelector('foliate-view').lastLocation.cfi`);
+  await run(`
+    const { doc } = document.querySelector('foliate-view').renderer.getContents()[0];
+    const left = doc.defaultView.frameElement.getBoundingClientRect().left;
+    const x = innerWidth * 0.15 - left, y = 300;
+    doc.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: x, clientY: y }));
+    doc.body.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: x, clientY: y }));`);
+  await waitFor(`return document.querySelector('foliate-view').lastLocation.cfi !== ${JSON.stringify(before)}`, "page turn by tap", 5000);
+  check(true, "a tap on the side of the page turns the page");
+
+  // Phone full screen: the bars slide away without moving the text.
+  await run(`document.querySelector('#reader').classList.add('immersive', 'chrome-hidden')`);
+  await sleep(500);
+  const immersive = await run(`const h = document.querySelector('#reader header').getBoundingClientRect(); const f = document.querySelector('#reader .footer').getBoundingClientRect(); const v = document.querySelector('#view-host').getBoundingClientRect(); return { hb: h.bottom, ft: f.top, vh: v.height, ih: innerHeight }`);
+  check(immersive.hb <= 1 && immersive.ft >= immersive.ih - 1 && Math.abs(immersive.vh - immersive.ih) < 2, `in full screen the page fills the screen and the bars are hidden (${JSON.stringify(immersive)})`);
+  await shot("16-immersive");
+  await run(`document.querySelector('#reader').classList.remove('immersive', 'chrome-hidden'); document.querySelector('#back').click()`);
+  await waitFor(`return !document.querySelector('#library').hidden`, "library");
+
+  // Find books: an OPDS catalog.
+  await run(`document.querySelector('#find-books').click()`);
+  await waitFor(`return !document.querySelector('#sources').hidden && document.querySelectorAll('#source-picker .chip').length >= 3`, "find books screen");
+  check(await run(`return [...document.querySelectorAll('#source-picker .chip')].map(c => c.textContent).join('|').startsWith('Project Gutenberg|Internet Archive')`), "Find books lists Project Gutenberg and Internet Archive");
+  await waitFor(`return document.querySelector('#source-status').textContent.length > 0`, "gutenberg status", 40000);
+  await run(`[...document.querySelectorAll('#source-picker .chip')].find(c => c.textContent.includes('Add catalog')).click()`);
+  await waitFor(`return document.querySelector('#catalog-dialog').open`, "catalog dialog");
+  await run(`document.querySelector('#catalog-name').value = 'Test catalog'; document.querySelector('#catalog-url').value = 'http://127.0.0.1:8797/opds'; document.querySelector('#catalog-form button[value=save]').click();`);
+  await waitFor(`return [...document.querySelectorAll('#source-picker .chip[aria-pressed=true]')].some(c => c.textContent === 'Test catalog')`, "catalog chosen");
+  check(true, "an OPDS catalog can be added");
+  await run(`document.querySelector('#source-query').value = 'pride'; document.querySelector('#source-search button').click();`);
+  await waitFor(`return [...document.querySelectorAll('.source-result .title')].some(t => t.textContent === 'Pride and Prejudice')`, "OPDS result", 10000);
+  check(true, "searching the catalog finds the book");
+  await waitFor(`return !!document.querySelector('.source-result .result-cover img')`, "result cover", 8000);
+  check(true, "the result shows the catalog's cover");
+  await shot("17-find-books");
+  await run(`document.querySelector('.source-result button').click()`);
+  await waitFor(`return document.querySelector('.source-result button').textContent === 'Read'`, "book added", 15000);
+  const count = await runAsync(`const done = arguments[arguments.length-1]; window.__TAURI_INTERNALS__.invoke('list_books').then(b => done(b.length));`);
+  // The catalog serves the same file that is already in the library, so it is
+  // recognised rather than added twice.
+  check(count === 2, `the downloaded book is recognised as one already in the library (${count} books)`);
+  const refused = await runAsync(`const done = arguments[arguments.length-1]; window.__TAURI_INTERNALS__.invoke('fetch_text', { url: 'http://example.com/feed' }).then(() => done('fetched'), e => done(String(e)));`);
+  check(/https/.test(refused), "book sources refuse plain http addresses");
+  await run(`document.querySelector('.source-result button').click()`);
+  await waitFor(`return !document.querySelector('#reader').hidden && document.querySelector('#book-title').textContent === 'Pride and Prejudice'`, "downloaded book opens", 20000);
+  check(true, "the downloaded book opens from the result");
 } catch (e) {
   console.log("FAIL", e.message);
   process.exitCode = 1;

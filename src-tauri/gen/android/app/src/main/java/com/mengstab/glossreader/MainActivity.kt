@@ -7,6 +7,6 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
-    Bridge.ensureInit(this)
+    Bridge.attach(this)
   }
 }

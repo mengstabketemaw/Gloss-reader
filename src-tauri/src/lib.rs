@@ -1,6 +1,8 @@
 #[cfg(target_os = "android")]
 mod android;
 mod explain;
+mod gemini;
+mod sources;
 mod library;
 mod settings;
 mod sync;
@@ -33,6 +35,10 @@ pub fn run() {
             sync::new_sync_code,
             update::install_update,
             update::update_state,
+            update::set_fullscreen,
+            sources::fetch_text,
+            sources::fetch_image,
+            sources::import_url,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Gloss Reader");

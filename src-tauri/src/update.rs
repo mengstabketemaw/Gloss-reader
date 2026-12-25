@@ -22,6 +22,18 @@ pub fn install_update(url: String) -> Result<(), String> {
     Err("In-app updates are for the phone. On a PC, download the new AppImage.".into())
 }
 
+/// Full screen while reading on a phone; does nothing on a PC.
+#[tauri::command]
+pub fn set_fullscreen(on: bool) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    return crate::android::set_fullscreen(on);
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = on;
+        Ok(())
+    }
+}
+
 #[derive(Serialize)]
 pub struct UpdateState {
     /// idle | downloading | permission | installing | failed

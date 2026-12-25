@@ -13,11 +13,12 @@
         <h1 class="brand">Gloss</h1>
         <span id="library-sync" class="muted small"></span>
         <div class="spacer"></div>
+        <button id="find-books" title="Find free books">Find books</button>
         <button id="add-book" class="primary">Add book</button>
         <button id="library-settings" class="icon" title="Settings" aria-label="Settings">⚙</button>
       </header>
       <div id="key-banner" class="banner" hidden>
-        Add your Anthropic API key in Settings so Gloss can explain what you select.
+        <span id="key-banner-text">Add an Anthropic or Gemini API key in Settings so Gloss can explain what you select.</span>
         <button id="banner-settings" class="link">Open Settings</button>
       </div>
       <div id="update-banner" class="banner update-banner" hidden>
@@ -30,6 +31,45 @@
         <p class="muted">Add an EPUB, PDF, MOBI, AZW3, FB2 or CBZ file<span class="desktop-only">, or drop one on this window</span>.</p>
       </div>
     </section>
+
+    <!-- Find books (book sources) -->
+    <section id="sources" class="screen" hidden>
+      <header class="bar">
+        <button id="sources-back" class="icon" aria-label="Back to library">←</button>
+        <h1 class="screen-title">Find books</h1>
+      </header>
+      <div class="source-picker" id="source-picker"></div>
+      <form id="source-search" class="followup source-search">
+        <input id="source-query" type="search" placeholder="Title or author" autocomplete="off" />
+        <button type="submit" class="primary">Search</button>
+      </form>
+      <div id="source-status" class="muted small source-status"></div>
+      <main id="source-results" class="source-results"></main>
+      <div class="source-more"><button id="source-more" hidden>More results</button></div>
+    </section>
+
+    <dialog id="catalog-dialog">
+      <form id="catalog-form" method="dialog">
+        <h2>Add a catalog</h2>
+        <p class="muted small">
+          Any OPDS catalog works, such as your own Calibre server or a
+          library's catalog. Only add catalogs you're allowed to download from.
+        </p>
+        <label>
+          Name
+          <input id="catalog-name" type="text" placeholder="My Calibre library" required />
+        </label>
+        <label>
+          Catalog address (OPDS)
+          <input id="catalog-url" type="url" placeholder="https://example.com/opds" required />
+        </label>
+        <div class="dialog-actions">
+          <div class="spacer"></div>
+          <button value="cancel" formnovalidate>Cancel</button>
+          <button value="save" class="primary">Add</button>
+        </div>
+      </form>
+    </dialog>
 
     <!-- Reader -->
     <section id="reader" class="screen" hidden>
@@ -119,34 +159,68 @@
     <!-- Settings -->
     <dialog id="settings-dialog">
       <form id="settings-form" method="dialog">
-        <h2>Settings</h2>
-        <label>
-          Anthropic API key
-          <input id="api-key" type="password" autocomplete="off" placeholder="sk-ant-…" />
-          <span id="api-key-status" class="muted small"></span>
-        </label>
-        <label>
-          Explain in
-          <input id="language" type="text" placeholder="English" />
-        </label>
-        <label>
-          Model
-          <input id="model" type="text" placeholder="claude-opus-5-6" />
-        </label>
-        <label>
-          Depth
-          <select id="effort">
-            <option value="low">Quick (low effort)</option>
-            <option value="medium">Balanced (medium)</option>
-            <option value="high">Thorough (high)</option>
-          </select>
-        </label>
-        <p class="muted small">
-          The key is saved only on this device, in Gloss's settings file. Each
-          explanation is billed to your Anthropic account.
-        </p>
-        <fieldset class="sync-fields">
-          <legend>Sync between devices</legend>
+        <div class="dialog-head">
+          <h2>Settings</h2>
+          <div class="spacer"></div>
+          <button value="cancel" class="icon" formnovalidate aria-label="Close">✕</button>
+        </div>
+        <div class="tabs" role="tablist">
+          <button type="button" role="tab" data-tab="ai" aria-selected="true">AI</button>
+          <button type="button" role="tab" data-tab="sync" aria-selected="false">Sync</button>
+          <button type="button" role="tab" data-tab="about" aria-selected="false">About</button>
+        </div>
+
+        <section class="tab-panel" data-panel="ai">
+          <label>
+            Explain with
+            <select id="provider">
+              <option value="claude">Claude (Anthropic)</option>
+              <option value="gemini">Gemini (Google)</option>
+            </select>
+          </label>
+          <label>
+            Explain in
+            <input id="language" type="text" placeholder="English" />
+          </label>
+          <div class="provider-fields" data-provider="claude">
+            <label>
+              Anthropic API key
+              <input id="api-key" type="password" autocomplete="off" placeholder="sk-ant-…" />
+              <span id="api-key-status" class="muted small"></span>
+            </label>
+            <label>
+              Model
+              <input id="model" type="text" placeholder="claude-opus-5-6" />
+            </label>
+            <label>
+              Depth
+              <select id="effort">
+                <option value="low">Quick (low effort)</option>
+                <option value="medium">Balanced (medium)</option>
+                <option value="high">Thorough (high)</option>
+              </select>
+            </label>
+            <button id="clear-key" type="button" class="link small">Remove the Anthropic key</button>
+          </div>
+          <div class="provider-fields" data-provider="gemini" hidden>
+            <label>
+              Gemini API key
+              <input id="gemini-key" type="password" autocomplete="off" placeholder="AIza…" />
+              <span id="gemini-key-status" class="muted small"></span>
+            </label>
+            <label>
+              Model
+              <input id="gemini-model" type="text" placeholder="gemini-2.5-flash-lite" />
+            </label>
+            <button id="clear-gemini-key" type="button" class="link small">Remove the Gemini key</button>
+          </div>
+          <p class="muted small">
+            Keys are saved only on this device, in Gloss's settings file. Each
+            explanation is billed to the account the key belongs to.
+          </p>
+        </section>
+
+        <section class="tab-panel" data-panel="sync" hidden>
           <p class="muted small">
             Keeps your place and notes the same on your PC and phone, through
             your own Supabase project. Use the same three values on each device.
@@ -170,13 +244,18 @@
             <button id="sync-now" type="button">Sync now</button>
             <span id="sync-status" class="muted small"></span>
           </div>
-        </fieldset>
-        <div class="row-inline">
-          <span id="app-version" class="muted small"></span>
-          <button id="check-update" type="button" class="link small" hidden>Check for updates</button>
-        </div>
+        </section>
+
+        <section class="tab-panel" data-panel="about" hidden>
+          <p id="app-version"></p>
+          <button id="check-update" type="button" hidden>Check for updates</button>
+          <p class="muted small">
+            Gloss Reader is open source:
+            github.com/mengstabketemaw/Gloss-reader
+          </p>
+        </section>
+
         <div class="dialog-actions">
-          <button id="clear-key" type="button" class="link">Remove key</button>
           <div class="spacer"></div>
           <button value="cancel" formnovalidate>Cancel</button>
           <button id="save-settings" value="save" class="primary">Save</button>

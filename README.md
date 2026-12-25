@@ -57,9 +57,17 @@ it; synced notes come back after you set up sync again).
 - Search inside a book, with every match listed by chapter.
 - Remembers where you stopped in each book.
 - On Android, the back button closes a panel, then returns to the library.
+- Full screen on phones: while you read, Android's status and navigation bars
+  and Gloss's own bars are hidden. Tap the middle of the page for Gloss's
+  menu, tap the left or right side to turn pages, or swipe in from the edge to
+  see Android's bars for a moment.
+- Popups and panels close when you tap anywhere outside them.
+- Find books: search free, legal sources and add a book in one tap (see Book
+  sources below).
 - Sync: your place in each book and your notes stay the same on your PC and
   phone, through your own Supabase project (see Sync below).
-- Explain: select text and tap **Explain** (or press `E`). The explanation
+- Explain with Claude or Gemini (choose in Settings → AI): select text and
+  tap **Explain** (or press `E`). The explanation
   streams into a side panel on desktop and a bottom sheet on a phone.
   - Follow-up questions about the same passage.
   - **Save as note**, with a Notes panel that jumps back to the passage.
@@ -68,7 +76,8 @@ it; synced notes come back after you set up sync again).
 
 ## How the explanation works
 
-When you tap Explain, the app sends Claude:
+When you tap Explain, the app sends the chosen model (Claude by default, or
+Gemini):
 
 - the selected text,
 - about 1,500 characters before it and 600 characters after it,
@@ -79,8 +88,7 @@ point in the book*, covering idioms, allusions and old or technical words, and
 tells it not to reveal anything from later in the book. Explanations are
 written in the language you choose in Settings (English by default).
 
-The request is made from the Rust side (`  pdf.ts                  PDF pages and their selectable text (pdf.js)
-src-tauri/src/explain.rs`) with the
+The request is made from the Rust side (`src-tauri/src/explain.rs`) with the
 official Anthropic Rust SDK and streamed to the page over a Tauri channel, so
 the API key never enters the web view.
 
@@ -90,9 +98,18 @@ the API key never enters the web view.
 - If the model declines a passage, the API retries on a fallback model by
   itself (`server-side-fallback-2026-07-01`, `fallbacks: "default"`).
 
+### Gemini
+
+Choose **Gemini (Google)** under Settings → AI and paste a Gemini API key from
+Google AI Studio. The model is `gemini-2.5-flash-lite` by default, a fast and
+inexpensive one; any Gemini model name works. The request goes from the Rust
+side too (`src-tauri/src/gemini.rs`), to Gemini's `streamGenerateContent`
+endpoint, with the same prompt and context as Claude. The Gemini key is stored
+the same way as the Anthropic key.
+
 ### API key
 
-Add your Anthropic API key in **Settings**. It is stored only on the device, in
+Add your Anthropic API key in **Settings → AI**. It is stored only on the device, in
 the app's config folder (`~/.config/com.mengstab.glossreader/settings.json` on
 Linux, readable only by you). Each explanation is billed to your Anthropic
 account.
@@ -170,18 +187,72 @@ npm run tauri android build -- --apk --target aarch64
 On Android, select text with a long press, then tap **✦ Explain** at the
 bottom of the screen.
 
+## Book sources
+
+**Find books** in the library searches these sources and adds a book with one
+tap:
+
+- **Project Gutenberg** (through the Gutendex API): over 70,000 free books,
+  public domain in the US. With an empty search it lists popular books.
+- **Internet Archive**: books that anyone may download. Lending-only books are
+  left out.
+- **Your own OPDS catalogs**: tap **+ Add catalog** and paste the address of
+  any OPDS catalog, such as your Calibre server or a library's or publisher's
+  catalog. Only add catalogs you're allowed to download from.
+
+Gloss only ships sources that are legal to download from; it will not include
+shadow libraries.
+
+Catalogs and book files are fetched by the Rust side (`src-tauri/src/sources.rs`),
+over `https://` only, so the sites' cross-origin rules don't get in the way and
+book pages still can't reach the internet.
+
+### Adding a book source
+
+A source is a small TypeScript module in `src/sources/` that returns a
+`BookSource` (see `src/sources/types.ts`):
+
+```ts
+export const mySource = (fetchText: FetchText): BookSource => ({
+  id: "my-source",
+  name: "My source",
+  description: "One line about it.",
+  async search(query, cursor) {
+    const json = JSON.parse(await fetchText(`https://example.org/api?q=${encodeURIComponent(query)}`));
+    return {
+      results: json.items.map((item) => ({
+        id: item.id,
+        title: item.title,
+        author: item.author,
+        format: "EPUB",
+        download: async () => ({ url: item.epubUrl, name: `${item.title}.epub` }),
+      })),
+      next: json.nextPage, // passed back as `cursor` for More results
+    };
+  },
+});
+```
+
+Then add it to `builtIns` in `src/sources/index.ts`. `gutenberg.ts`,
+`archive.ts` and `opds.ts` are working examples.
+
 ## Project layout
 
 ```
 index.html, src/          the web front end (TypeScript, Vite)
   main.ts                 library, reader, panels, explain UI
   context.ts              gets the text around a selection
+  pdf.ts                  PDF pages and their selectable text (pdf.js)
   theme.ts                styles injected into book pages
   api.ts                  typed calls to the Rust commands
+  sources/                book sources: Gutenberg, Internet Archive, OPDS
 src-tauri/src/
   library.rs              book storage, progress and notes
   settings.rs             settings and the API key
   explain.rs              the Claude request and streaming
+  gemini.rs               the Gemini request and streaming
+  sources.rs              fetching catalogs and downloading books
+  android.rs              calls into Android (updates, full screen)
   sync.rs                 syncing positions and notes through Supabase
 supabase/gloss_sync.sql   the table and functions sync needs
 tests/e2e/                end-to-end test with a mock API
@@ -200,8 +271,10 @@ tests/e2e/run_sync.sh               # two devices syncing through a mock Supabas
 
 The end-to-end test imports a sample EPUB and PDF, selects text, and checks the
 streamed explanation, a follow-up, the cache, notes and their highlights,
-search, the contents panel, themes, resuming, covers and the phone layout,
-against a local mock of the Claude API.
+search, the contents panel, themes, resuming, covers, the phone layout, the
+Settings tabs, Gemini, closing popups by tapping outside, tap-to-turn, the
+full-screen layout and adding a book from an OPDS catalog, against local mocks
+of the Claude and Gemini APIs and an OPDS catalog.
 
 ## Next ideas
 

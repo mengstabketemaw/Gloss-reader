@@ -7,11 +7,16 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
 pub const DEFAULT_MODEL: &str = "claude-opus-5-6";
+pub const DEFAULT_GEMINI_MODEL: &str = "gemini-2.5-flash-lite";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
+    /// Which AI explains: "claude" or "gemini".
+    pub provider: String,
     pub api_key: String,
+    pub gemini_key: String,
+    pub gemini_model: String,
     pub model: String,
     /// low, medium, high, xhigh or max.
     pub effort: String,
@@ -35,7 +40,10 @@ impl Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            provider: "claude".into(),
             api_key: String::new(),
+            gemini_key: String::new(),
+            gemini_model: DEFAULT_GEMINI_MODEL.into(),
             model: DEFAULT_MODEL.into(),
             effort: "low".into(),
             language: "English".into(),
@@ -50,6 +58,9 @@ impl Default for Settings {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PublicSettings {
+    pub provider: String,
+    pub has_gemini_key: bool,
+    pub gemini_model: String,
     pub has_api_key: bool,
     pub api_key_hint: String,
     pub model: String,
@@ -64,8 +75,14 @@ pub struct PublicSettings {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsUpdate {
+    #[serde(default)]
+    pub provider: Option<String>,
     /// `None` keeps the stored key, an empty string removes it.
     pub api_key: Option<String>,
+    #[serde(default)]
+    pub gemini_key: Option<String>,
+    #[serde(default)]
+    pub gemini_model: Option<String>,
     pub model: String,
     pub effort: String,
     pub language: String,
@@ -113,6 +130,9 @@ fn public(s: &Settings) -> PublicSettings {
         String::new()
     };
     PublicSettings {
+        provider: s.provider.clone(),
+        has_gemini_key: !s.gemini_key.trim().is_empty(),
+        gemini_model: s.gemini_model.clone(),
         has_api_key: !key.is_empty(),
         api_key_hint: hint,
         model: s.model.clone(),
@@ -135,6 +155,16 @@ pub fn save_settings(app: AppHandle, update: SettingsUpdate) -> Result<PublicSet
     let mut s = load(&app);
     if let Some(key) = update.api_key {
         s.api_key = key.trim().to_string();
+    }
+    if let Some(provider) = update.provider {
+        s.provider = if provider == "gemini" { "gemini".into() } else { "claude".into() };
+    }
+    if let Some(key) = update.gemini_key {
+        s.gemini_key = key.trim().to_string();
+    }
+    if let Some(model) = update.gemini_model {
+        let model = model.trim();
+        s.gemini_model = if model.is_empty() { DEFAULT_GEMINI_MODEL.into() } else { model.to_string() };
     }
     s.model = if update.model.trim().is_empty() {
         DEFAULT_MODEL.into()

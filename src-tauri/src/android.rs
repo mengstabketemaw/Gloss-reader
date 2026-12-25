@@ -39,6 +39,21 @@ pub fn install_update(url: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Hides or shows Android's system bars.
+pub fn set_fullscreen(on: bool) -> Result<(), String> {
+    let (vm, class) = bridge()?;
+    let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
+    let class: &JClass = class.as_obj().into();
+    if env
+        .call_static_method(class, "setFullscreen", "(Z)V", &[on.into()])
+        .is_err()
+    {
+        let _ = env.exception_clear();
+        return Err("Couldn't change full screen.".into());
+    }
+    Ok(())
+}
+
 /// `phase|percent|error` of the running update.
 pub fn update_state() -> Result<String, String> {
     let (vm, class) = bridge()?;
