@@ -1,6 +1,6 @@
 [package]
 name = "gloss-reader"
-version = "0.2.0"
+version = "0.3.0"
 description = "E-book reader where AI explains selected text in context"
 edition = "2021"
 rust-version = "1.94.1"
