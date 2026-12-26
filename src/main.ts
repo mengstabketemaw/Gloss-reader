@@ -10,6 +10,7 @@ import { contextOf } from "./context";
 import { readerCSS, type Theme } from "./theme";
 import { checkForUpdate, currentVersion, installUpdate, isAndroid, onUpdateChange, update } from "./update";
 import { addCatalog, allSources, removeCatalog, type BookResult, type BookSource } from "./sources";
+import { openPlugins } from "./plugins/dialog";
 
 // ---------- helpers ----------
 
@@ -1245,7 +1246,12 @@ function renderSourcePicker() {
     $<HTMLInputElement>("#catalog-url").value = "";
     $<HTMLDialogElement>("#catalog-dialog").showModal();
   });
-  picker.append(add);
+  const plugins = document.createElement("button");
+  plugins.type = "button";
+  plugins.className = "chip add-chip";
+  plugins.textContent = "+ Plugins";
+  plugins.addEventListener("click", () => openPlugins(pluginsChanged));
+  picker.append(plugins, add);
   const about = document.createElement("div");
   about.className = "source-about muted small";
   about.textContent = finder.source.description;
@@ -1265,6 +1271,13 @@ function renderSourcePicker() {
     about.append(" ", remove);
   }
   picker.append(about);
+}
+
+/** Shows the new list of sources; searches again if the chosen one went away or was updated. */
+function pluginsChanged() {
+  const before = finder.source;
+  renderSourcePicker();
+  if (before?.id !== finder.source?.id || before?.id.startsWith("plugin:")) void startSourceSearch();
 }
 
 function clearSourceResults(status: string) {
@@ -1287,16 +1300,16 @@ async function showSources() {
   if (!$("#source-results").childElementCount) void startSourceSearch();
 }
 
-/** Searches the chosen source. Project Gutenberg lists popular books when the box is empty. */
+/** Searches the chosen source. Some list popular books when the box is empty. */
 async function startSourceSearch() {
   const source = finder.source;
   if (!source) return;
   finder.query = $<HTMLInputElement>("#source-query").value.trim();
-  if (!finder.query && source.id !== "gutenberg") {
+  if (!finder.query && !source.browse) {
     clearSourceResults("Type a title or author to search.");
     return;
   }
-  clearSourceResults(finder.query ? "Searching…" : "Loading popular books…");
+  clearSourceResults(finder.query ? "Searching…" : "Loading books…");
   await loadSourcePage();
 }
 
@@ -1309,12 +1322,12 @@ async function loadSourcePage(cursor?: string) {
     const page = await source.search(finder.query, cursor);
     if (runId !== finder.runId) return;
     finder.next = page.next;
-    for (const result of page.results) $("#source-results").append(resultRow(result));
+    for (const result of page.results) $("#source-results").append(resultRow(result, source.hosts));
     const count = $("#source-results").childElementCount;
     $("#source-status").textContent = count
       ? finder.query
         ? ""
-        : "Popular on Project Gutenberg"
+        : `Popular on ${source.name}`
       : "Nothing found. Try other words.";
   } catch (e) {
     if (runId !== finder.runId) return;
@@ -1327,7 +1340,7 @@ async function loadSourcePage(cursor?: string) {
   }
 }
 
-function resultRow(result: BookResult) {
+function resultRow(result: BookResult, hosts?: string[]) {
   const row = document.createElement("div");
   row.className = "source-result";
   row.innerHTML = `
@@ -1340,7 +1353,7 @@ function resultRow(result: BookResult) {
   if (result.cover) {
     const runId = finder.runId;
     void api
-      .remoteImage(result.cover)
+      .remoteImage(result.cover, hosts)
       .then((url) => {
         if (runId !== finder.runId) return URL.revokeObjectURL(url);
         finder.covers.push(url);
@@ -1359,7 +1372,7 @@ function resultRow(result: BookResult) {
     button.textContent = "Adding…";
     try {
       const { url, name } = await result.download();
-      added = await api.importUrl(url, name);
+      added = await api.importUrl(url, name, hosts);
       button.textContent = "Read";
       button.classList.remove("primary");
       toast(`Added "${result.title}" to your library`);

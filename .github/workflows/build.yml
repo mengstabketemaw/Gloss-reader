@@ -35,6 +35,9 @@ jobs:
 
       - run: npm ci
 
+      - name: Plugin tests
+        run: npm test
+
       - name: Unit tests
         run: cargo test --manifest-path src-tauri/Cargo.toml
 

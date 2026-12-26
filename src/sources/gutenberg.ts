@@ -43,6 +43,7 @@ export const gutenberg = (fetchText: FetchText): BookSource => ({
   id: "gutenberg",
   name: "Project Gutenberg",
   description: "Over 70,000 free classics, public domain in the US.",
+  browse: true,
   async search(query, cursor) {
     const url = cursor ?? `https://gutendex.com/books/?search=${encodeURIComponent(query)}`;
     return parseGutendex(await fetchText(url));

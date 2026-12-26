@@ -71,6 +71,28 @@
       </form>
     </dialog>
 
+    <dialog id="plugins-dialog">
+      <form id="plugins-form" method="dialog">
+        <div class="dialog-head">
+          <h2>Plugins</h2>
+          <button type="button" id="plugins-close" class="icon" aria-label="Close">✕</button>
+        </div>
+        <p class="muted small">
+          Plugins add more sites to Find books. A plugin can only reach the
+          sites listed under it. Anyone can write one, so only add lists you trust.
+        </p>
+        <div id="plugins-list" class="plugins-list"></div>
+        <label>
+          Add plugins from GitHub or a link
+          <div class="plugin-add">
+            <input id="plugins-repo" type="text" placeholder="owner/repo" autocapitalize="off" autocomplete="off" spellcheck="false" required />
+            <button id="plugins-add" type="submit">Add</button>
+          </div>
+        </label>
+        <div id="plugins-status" class="muted small" role="status"></div>
+      </form>
+    </dialog>
+
     <!-- Reader -->
     <section id="reader" class="screen" hidden>
       <header class="bar">

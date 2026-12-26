@@ -1,7 +1,7 @@
-// The book-source registry: the built-in sources plus OPDS catalogs you add.
-// To add a built-in source, write a module that returns a BookSource and list
-// it in `builtIns` below.
+// The book-source registry: the built-in sources, installed plugins, and OPDS
+// catalogs you add. New sites belong in a plugin (see src/plugins/).
 import { invoke } from "@tauri-apps/api/core";
+import { installed, pluginSource } from "../plugins";
 import { internetArchive } from "./archive";
 import { gutenberg } from "./gutenberg";
 import { opdsCatalog, type Catalog } from "./opds";
@@ -42,5 +42,5 @@ export function removeCatalog(id: string) {
 }
 
 export function allSources(): BookSource[] {
-  return [...builtIns, ...catalogs().map((c) => opdsCatalog(c, fetchText))];
+  return [...builtIns, ...installed().map(pluginSource), ...catalogs().map((c) => opdsCatalog(c, fetchText))];
 }

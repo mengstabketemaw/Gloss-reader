@@ -207,34 +207,20 @@ Catalogs and book files are fetched by the Rust side (`src-tauri/src/sources.rs`
 over `https://` only, so the sites' cross-origin rules don't get in the way and
 book pages still can't reach the internet.
 
-### Adding a book source
+### Plugins
 
-A source is a small TypeScript module in `src/sources/` that returns a
-`BookSource` (see `src/sources/types.ts`):
+More sites come as plugins. In **Find books**, tap **+ Plugins** to install an
+official one, or enter any GitHub repository (`owner/repo`) or link that has
+Gloss plugins. Gloss treats them all the same, whoever wrote them.
 
-```ts
-export const mySource = (fetchText: FetchText): BookSource => ({
-  id: "my-source",
-  name: "My source",
-  description: "One line about it.",
-  async search(query, cursor) {
-    const json = JSON.parse(await fetchText(`https://example.org/api?q=${encodeURIComponent(query)}`));
-    return {
-      results: json.items.map((item) => ({
-        id: item.id,
-        title: item.title,
-        author: item.author,
-        format: "EPUB",
-        download: async () => ({ url: item.epubUrl, name: `${item.title}.epub` }),
-      })),
-      next: json.nextPage, // passed back as `cursor` for More results
-    };
-  },
-});
-```
+A plugin is one JavaScript file. It runs in a sandbox (QuickJS in WebAssembly)
+with no access to your books, notes or keys, and can only reach the sites it
+lists, which Gloss shows before you install it. Updates are never installed by
+themselves.
 
-Then add it to `builtIns` in `src/sources/index.ts`. `gutenberg.ts`,
-`archive.ts` and `opds.ts` are working examples.
+To write your own, see the
+[gloss-plugins](https://github.com/mengstabketemaw/gloss-plugins) repository, which
+also holds the official plugins.
 
 ## Project layout
 
@@ -245,7 +231,8 @@ index.html, src/          the web front end (TypeScript, Vite)
   pdf.ts                  PDF pages and their selectable text (pdf.js)
   theme.ts                styles injected into book pages
   api.ts                  typed calls to the Rust commands
-  sources/                book sources: Gutenberg, Internet Archive, OPDS
+  sources/                built-in book sources: Gutenberg, Internet Archive, OPDS
+  plugins/                the plugin sandbox, installing, and the Plugins dialog
 src-tauri/src/
   library.rs              book storage, progress and notes
   settings.rs             settings and the API key
@@ -264,7 +251,8 @@ Book rendering uses [foliate-js](https://github.com/johnfactotum/foliate-js)
 ## Tests
 
 ```bash
-cd src-tauri && cargo test          # unit tests
+npm test                            # plugin sandbox
+(cd src-tauri && cargo test)        # unit tests
 tests/e2e/run.sh                    # drives the real app (needs xvfb, webkit2gtk-driver, tauri-driver)
 tests/e2e/run_sync.sh               # two devices syncing through a mock Supabase (after run.sh)
 ```
@@ -273,7 +261,7 @@ The end-to-end test imports a sample EPUB and PDF, selects text, and checks the
 streamed explanation, a follow-up, the cache, notes and their highlights,
 search, the contents panel, themes, resuming, covers, the phone layout, the
 Settings tabs, Gemini, closing popups by tapping outside, tap-to-turn, the
-full-screen layout and adding a book from an OPDS catalog, against local mocks
+full-screen layout and adding a book from an OPDS catalog and from a plugin, against local mocks
 of the Claude and Gemini APIs and an OPDS catalog.
 
 ## Next ideas

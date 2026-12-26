@@ -21,14 +21,38 @@ fn check_url(url: &str) -> Result<reqwest::Url, String> {
     Ok(parsed)
 }
 
-fn client(timeout: u64) -> Result<reqwest::Client, String> {
+/// Whether a plugin that lists `hosts` may reach this address. Entries are
+/// "example.org" (that host only) or "*.example.org" (it and its subdomains).
+fn host_allowed(url: &reqwest::Url, hosts: &[String]) -> bool {
+    let Some(host) = url.host_str() else { return false };
+    hosts.iter().any(|h| match h.strip_prefix("*.") {
+        Some(base) => host == base || host.strip_suffix(base).is_some_and(|rest| rest.ends_with('.')),
+        None => host == h,
+    })
+}
+
+/// Like `check_url`, and for plugins (`hosts` is set) also the host.
+fn check_plugin_url(url: &str, hosts: Option<&[String]>) -> Result<reqwest::Url, String> {
+    let parsed = check_url(url)?;
+    if hosts.is_some_and(|h| !host_allowed(&parsed, h)) {
+        return Err(format!(
+            "The plugin tried to reach {}, which isn't in its list of sites.",
+            parsed.host_str().unwrap_or("another site")
+        ));
+    }
+    Ok(parsed)
+}
+
+fn client(timeout: u64, hosts: Option<Vec<String>>) -> Result<reqwest::Client, String> {
     // Follow redirects (download links often hop to a mirror), but only to
     // addresses that would be allowed in the first place.
-    let policy = reqwest::redirect::Policy::custom(|attempt| {
+    let policy = reqwest::redirect::Policy::custom(move |attempt| {
         if attempt.previous().len() > 10 {
             attempt.error("too many redirects")
         } else if check_url(attempt.url().as_str()).is_err() {
             attempt.error("the site redirected to an address that isn't https://")
+        } else if let Err(e) = check_plugin_url(attempt.url().as_str(), hosts.as_deref()) {
+            attempt.error(e)
         } else {
             attempt.follow()
         }
@@ -41,9 +65,14 @@ fn client(timeout: u64) -> Result<reqwest::Client, String> {
         .map_err(|e| e.to_string())
 }
 
-async fn get(url: &str, timeout: u64, max: usize) -> Result<Vec<u8>, String> {
-    let url = check_url(url)?;
-    let res = client(timeout)?
+/// `redirect_hosts` limits where redirects may lead; the caller checks `url`.
+async fn get(
+    url: reqwest::Url,
+    timeout: u64,
+    max: usize,
+    redirect_hosts: Option<Vec<String>>,
+) -> Result<Vec<u8>, String> {
+    let res = client(timeout, redirect_hosts)?
         .get(url.clone())
         .send()
         .await
@@ -71,28 +100,31 @@ async fn get(url: &str, timeout: u64, max: usize) -> Result<Vec<u8>, String> {
 
 /// Fetches a catalog page or API answer as text.
 #[tauri::command]
-pub async fn fetch_text(url: String) -> Result<String, String> {
-    let bytes = get(&url, 30, MAX_TEXT).await?;
+pub async fn fetch_text(url: String, hosts: Option<Vec<String>>) -> Result<String, String> {
+    let bytes = get(check_plugin_url(&url, hosts.as_deref())?, 30, MAX_TEXT, hosts).await?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Fetches a cover image for a search result. Loaded here rather than by the
 /// web view, so book pages can't load images from the internet.
 #[tauri::command]
-pub async fn fetch_image(url: String) -> Result<tauri::ipc::Response, String> {
-    let bytes = get(&url, 20, 4 * 1024 * 1024).await?;
+pub async fn fetch_image(url: String, hosts: Option<Vec<String>>) -> Result<tauri::ipc::Response, String> {
+    let bytes = get(check_plugin_url(&url, hosts.as_deref())?, 20, 4 * 1024 * 1024, hosts).await?;
     Ok(tauri::ipc::Response::new(bytes))
 }
 
-/// Downloads a book and adds it to the library.
+/// Downloads a book and adds it to the library. A plugin's download must start
+/// at one of its `hosts`, but may be redirected to a mirror elsewhere: the
+/// plugin never sees the file.
 #[tauri::command]
 pub async fn import_url(
     app: AppHandle,
     lib: State<'_, Library>,
     url: String,
     name: String,
+    hosts: Option<Vec<String>>,
 ) -> Result<BookEntry, String> {
-    let bytes = get(&url, 300, MAX_BOOK).await?;
+    let bytes = get(check_plugin_url(&url, hosts.as_deref())?, 300, MAX_BOOK, None).await?;
     let looks_like_html = bytes.iter().take(512).collect::<Vec<_>>().windows(5).any(|w| {
         let s: Vec<u8> = w.iter().map(|b| b.to_ascii_lowercase()).collect();
         s == b"<html" || s == b"<!doc"
@@ -105,7 +137,7 @@ pub async fn import_url(
 
 #[cfg(test)]
 mod tests {
-    use super::check_url;
+    use super::{check_plugin_url, check_url};
 
     #[test]
     fn only_https_or_local_test_servers() {
@@ -114,5 +146,22 @@ mod tests {
         assert!(check_url("http://example.com/feed").is_err());
         assert!(check_url("file:///etc/passwd").is_err());
         assert!(check_url("not a url").is_err());
+    }
+
+    #[test]
+    fn plugins_reach_only_their_own_hosts() {
+        let hosts = ["example.org".to_string(), "*.wikimedia.org".to_string()];
+        let ok = |url| check_plugin_url(url, Some(&hosts)).is_ok();
+        assert!(ok("https://example.org/a"));
+        assert!(ok("https://EXAMPLE.org/a"));
+        assert!(ok("https://wikimedia.org/a"));
+        assert!(ok("https://upload.wikimedia.org/a"));
+        assert!(!ok("https://sub.example.org/a"));
+        assert!(!ok("https://evilwikimedia.org/a"));
+        assert!(!ok("https://example.org.evil.com/a"));
+        assert!(!ok("https://example.org@evil.com/a"));
+        assert!(!ok("http://example.org/a"));
+        assert!(!check_plugin_url("https://example.org/", Some(&[])).is_ok());
+        assert!(check_plugin_url("https://anything.com/", None).is_ok());
     }
 }

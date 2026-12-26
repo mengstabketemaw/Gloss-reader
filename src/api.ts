@@ -168,12 +168,12 @@ export function explain(request: ExplainRequest, onEvent: (e: ExplainEvent) => v
 }
 
 /** Downloads a book from a book source and adds it to the library. */
-export const importUrl = (url: string, name: string) =>
-  invoke<BookEntry>("import_url", { url, name });
+export const importUrl = (url: string, name: string, hosts?: string[]) =>
+  invoke<BookEntry>("import_url", { url, name, hosts });
 
 /** A search result's cover, fetched by the app, as a blob URL. */
-export async function remoteImage(url: string): Promise<string> {
-  const bytes = toBytes(await invoke("fetch_image", { url }));
+export async function remoteImage(url: string, hosts?: string[]): Promise<string> {
+  const bytes = toBytes(await invoke("fetch_image", { url, hosts }));
   return URL.createObjectURL(new Blob([bytes as BlobPart]));
 }
 

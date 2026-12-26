@@ -909,3 +909,54 @@ body.mobile .desktop-only {
 .source-search {
   border-top: none;
 }
+
+/* Plugins dialog */
+.plugins-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+
+.plugin-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.plugin-heading h3 {
+  margin: 6px 0 0;
+  font-size: 0.95em;
+  overflow-wrap: anywhere;
+}
+
+.plugin-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+
+.plugin-row .result-meta {
+  flex: 1 1 180px;
+}
+
+.plugin-add {
+  display: flex;
+  gap: 8px;
+}
+
+.plugin-add input {
+  flex: 1;
+  min-width: 0;
+}
+
+#plugins-close {
+  margin-left: auto;
+}

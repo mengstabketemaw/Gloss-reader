@@ -303,6 +303,24 @@ try {
   check(count === 2, `the downloaded book is recognised as one already in the library (${count} books)`);
   const refused = await runAsync(`const done = arguments[arguments.length-1]; window.__TAURI_INTERNALS__.invoke('fetch_text', { url: 'http://example.com/feed' }).then(() => done('fetched'), e => done(String(e)));`);
   check(/https/.test(refused), "book sources refuse plain http addresses");
+
+  // A plugin from a list of plugins.
+  const chip = (label) => `[...document.querySelectorAll('#source-picker .chip')].find(c => c.textContent === '${label}')`;
+  await run(`${chip("+ Plugins")}.click()`);
+  await waitFor(`return document.querySelector('#plugins-dialog').open`, "plugins dialog");
+  await run(`document.querySelector('#plugins-repo').value = 'http://127.0.0.1:8797/plugins'; document.querySelector('#plugins-add').click()`);
+  const pluginButton = (label) => `[...document.querySelectorAll('.plugin-row')].find(r => r.textContent.includes('Test plugin') && r.querySelector('button').textContent === '${label}')?.querySelector('button')`;
+  await waitFor(`return !!${pluginButton("Install")}`, "plugin offered", 15000);
+  await shot("18-plugins");
+  await run(`${pluginButton("Install")}.click()`);
+  await waitFor(`return !!${pluginButton("Remove")}`, "plugin installed");
+  await run(`document.querySelector('#plugins-close').click(); ${chip("Test plugin")}.click()`);
+  await waitFor(`return [...document.querySelectorAll('.source-result .title')].some(t => t.textContent === 'Plugin Pride')`, "plugin result", 15000);
+  check(true, "a plugin added from a link finds a book");
+  const blocked = await runAsync(`const done = arguments[arguments.length-1]; window.__TAURI_INTERNALS__.invoke('fetch_text', { url: 'http://127.0.0.1:8797/books.html', hosts: ['example.org'] }).then(() => done('fetched'), e => done(String(e)));`);
+  check(/isn't in its list/.test(blocked), "a plugin can't reach sites it doesn't list");
+  await run(`document.querySelector('.source-result button').click()`);
+  await waitFor(`return document.querySelector('.source-result button').textContent === 'Read'`, "plugin book added", 15000);
   await run(`document.querySelector('.source-result button').click()`);
   await waitFor(`return !document.querySelector('#reader').hidden && document.querySelector('#book-title').textContent === 'Pride and Prejudice'`, "downloaded book opens", 20000);
   check(true, "the downloaded book opens from the result");

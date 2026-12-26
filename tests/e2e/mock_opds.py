@@ -31,6 +31,16 @@ RESULTS = """<?xml version="1.0" encoding="UTF-8"?>
   </entry>
 </feed>"""
 
+PLUGIN = """export default {
+  name: "Test plugin", version: "1.0.0", description: "For the e2e test.", hosts: ["127.0.0.1"],
+  async search(query) {
+    const url = "%s/books.html";
+    return { results: gloss.select(await gloss.fetchText(url), "li", { title: "b", author: "i", link: "a@href" })
+      .map((b) => ({ ...b, format: "EPUB", link: gloss.resolve(b.link, url) })) };
+  },
+  async download(book) { return { url: book.link, name: "book.epub" }; },
+};""" % BASE
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def send(self, body, kind):
@@ -49,6 +59,12 @@ class H(BaseHTTPRequestHandler):
         elif url.path == "/search":
             q = parse_qs(url.query).get("q", [""])[0]
             self.send(RESULTS if "pride" in q.lower() else RESULTS.replace("<entry>", "<!--").replace("</entry>", "-->"), "application/atom+xml")
+        elif url.path == "/plugins/plugins.json":
+            self.send('{"name": "Test plugins", "plugins": ["test.js"]}', "application/json")
+        elif url.path == "/plugins/test.js":
+            self.send(PLUGIN, "text/javascript")
+        elif url.path == "/books.html":
+            self.send('<ul><li><b>Plugin Pride</b> <i>Jane Austen</i> <a href="book.epub">get</a></li></ul>', "text/html")
         elif url.path == "/book.epub":
             with open(EPUB, "rb") as f:
                 self.send(f.read(), "application/epub+zip")

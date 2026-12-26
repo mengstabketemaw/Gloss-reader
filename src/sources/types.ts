@@ -1,6 +1,6 @@
-// The book-source plugin interface. A source searches a catalog and says
+// The book-source interface, for built-in sources and plugins alike. A source searches a catalog and says
 // where to download a book; the app does the downloading and adding.
-// See README "Adding a book source".
+// To write a plugin, see https://github.com/mengstabketemaw/gloss-plugins.
 
 export interface BookResult {
   /** Unique within the source. */
@@ -27,6 +27,10 @@ export interface BookSource {
   description: string;
   /** Catalogs the user added can be removed again. */
   removable?: boolean;
+  /** Lists something useful for an empty search. */
+  browse?: boolean;
+  /** If set, covers and downloads must come from these sites (enforced in Rust). */
+  hosts?: string[];
   search(query: string, cursor?: string): Promise<SearchPage>;
 }
 
