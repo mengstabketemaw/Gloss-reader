@@ -72,3 +72,60 @@ pub fn update_state() -> Result<String, String> {
         .into();
     Ok(s)
 }
+
+/// Calls a static `(…)V` method on the bridge.
+fn call_void(name: &str, sig: &str, args: &[jni::objects::JValue], fail: &str) -> Result<(), String> {
+    let (vm, class) = bridge()?;
+    let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
+    let class: &JClass = class.as_obj().into();
+    if env.call_static_method(class, name, sig, args).is_err() {
+        let _ = env.exception_clear();
+        return Err(fail.into());
+    }
+    Ok(())
+}
+
+/// Reads `text` aloud with the phone's text-to-speech, in place of what's
+/// being read when `flush`, else after it.
+pub fn speak(text: &str, flush: bool) -> Result<(), String> {
+    let (vm, class) = bridge()?;
+    let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
+    let class: &JClass = class.as_obj().into();
+    let s = env.new_string(text).map_err(|e| e.to_string())?;
+    if env
+        .call_static_method(class, "speak", "(Ljava/lang/String;Z)V", &[(&s).into(), flush.into()])
+        .is_err()
+    {
+        let _ = env.exception_clear();
+        return Err("Couldn't start reading aloud.".into());
+    }
+    Ok(())
+}
+
+pub fn stop_speaking() -> Result<(), String> {
+    call_void("stopSpeaking", "()V", &[], "Couldn't stop reading aloud.")
+}
+
+/// `1|` while reading aloud, else `0|` and why it stopped early.
+pub fn speech_state() -> Result<String, String> {
+    let (vm, class) = bridge()?;
+    let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
+    let class: &JClass = class.as_obj().into();
+    let value = match env.call_static_method(class, "speechState", "()Ljava/lang/String;", &[]) {
+        Ok(v) => v.l().map_err(|e| e.to_string())?,
+        Err(_) => {
+            let _ = env.exception_clear();
+            return Err("Couldn't read the speech state.".into());
+        }
+    };
+    let s: String = env
+        .get_string(&JString::from(value))
+        .map_err(|e| e.to_string())?
+        .into();
+    Ok(s)
+}
+
+/// Keeps the screen on while reading, or lets it turn off again.
+pub fn keep_screen_on(on: bool) -> Result<(), String> {
+    call_void("keepScreenOn", "(Z)V", &[on.into()], "Couldn't change whether the screen stays on.")
+}

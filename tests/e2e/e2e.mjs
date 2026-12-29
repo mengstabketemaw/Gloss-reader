@@ -1,7 +1,8 @@
 // Drives the real Gloss Reader binary through tauri-driver (WebDriver).
 import { writeFileSync } from "node:fs";
 import { readFileSync } from "node:fs";
-const [, , BIN, EPUB, SHOTS, PDF, LOG] = process.argv;
+import { existsSync } from "node:fs";
+const [, , BIN, EPUB, SHOTS, PDF, LOG, WORK] = process.argv;
 const W = "http://127.0.0.1:4444";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -94,8 +95,38 @@ try {
   await waitFor(`return document.querySelectorAll('#explain-thread .answer').length === 2 && !document.querySelectorAll('#explain-thread .answer')[1].classList.contains('streaming') && document.querySelectorAll('#explain-thread .answer')[1].textContent.length > 20`, "follow-up answer", 15000);
   check(await run(`return document.querySelector('#explain-thread .question').textContent === 'Is this sarcastic?'`), "follow-up question shows in the thread");
 
+  // Read aloud: the speaker button reads the selection, and stops on a second tap.
+  const pressed = () => run(`return document.querySelector('#read-aloud').getAttribute('aria-pressed')`);
+  await run(`document.querySelector('#read-aloud').click()`);
+  await waitFor(`return document.querySelector('#read-aloud').getAttribute('aria-pressed') === 'true'`, "reading aloud", 3000);
+  await sleep(500);
+  check(existsSync(`${WORK}/heard.txt`) && readFileSync(`${WORK}/heard.txt`, "utf8") === "a truth universally acknowledged", "read aloud speaks the selected text");
+  await sleep(2500);
+  check((await pressed()) === "true", "the button stays a stop button while the voice is still speaking");
+  await shot("4b-reading-aloud");
+  await run(`document.querySelector('#read-aloud').click()`);
+  check((await pressed()) === "false", "a second tap stops reading aloud");
+  await run(`document.querySelector('#read-aloud').click()`);
+  await waitFor(`return document.querySelector('#read-aloud').getAttribute('aria-pressed') === 'true'`, "reading aloud again", 3000);
+
+  // Keep screen on: the text menu's switch holds the idle lock while reading.
+  const inhibit = () => (existsSync(`${WORK}/inhibit.log`) ? readFileSync(`${WORK}/inhibit.log`, "utf8").trim().split("\n") : []);
+  await run(`document.querySelector('#look-button').click()`);
+  check(await run(`return document.querySelector('#keep-screen-on').checked === false`), "keep screen on is off by default");
+  await run(`document.querySelector('#keep-screen-on').click()`);
+  await sleep(600);
+  check(inhibit().join(",") === "held", "turning on keep screen on holds the idle lock");
+  check(await run(`return localStorage.getItem('keepScreenOn') === '1'`), "the keep screen on choice is remembered");
+  await shot("4c-keep-screen-on");
+  await run(`document.querySelector('#keep-screen-on').click()`);
+  await sleep(600);
+  check(inhibit().join(",") === "held,released", "turning it off lets the screen turn off again");
+  await run(`document.querySelector('#keep-screen-on').click()`);
+  await sleep(600);
+
   // Same selection again comes from the cache (no new request).
   await run(`document.querySelector('#explain-close').click()`);
+  check((await pressed()) === "false", "closing the explanation stops reading aloud");
   await run(`
     const { doc } = document.querySelector('foliate-view').renderer.getContents()[0];
     const sel = doc.getSelection(); const r = sel.rangeCount ? sel.getRangeAt(0) : null;
@@ -144,11 +175,15 @@ try {
   await sleep(1200);
   await run(`document.querySelector('#back').click()`);
   await waitFor(`return document.querySelectorAll('.book').length === 1`, "library again");
+  await sleep(300);
+  check(inhibit().join(",") === "held,released,held,released", "leaving the book lets the screen turn off");
   const meta = await run(`return document.querySelector('.book .book-meta .muted').textContent`);
   check(/1 note/.test(meta) && !/^0%/.test(meta), `the library card shows progress and the note (${meta})`);
   await run(`document.querySelector('.book').click()`);
   await waitFor(`return document.querySelector('#chapter-title').textContent === 'Chapter 2'`, "resume position", 8000);
   check(true, "reopening the book resumes in Chapter 2");
+  await sleep(300);
+  check(inhibit().at(-1) === "held", `reopening the book keeps the screen on again (${inhibit().join(",")})`);
   await shot("7-resumed");
 
   // Phone-sized window: the explanation opens as a bottom sheet.

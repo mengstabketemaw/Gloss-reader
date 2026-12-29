@@ -13,6 +13,7 @@ import { updateView } from "./update-view";
 import { addCatalog, allSources, removeCatalog, type BookResult, type BookSource } from "./sources";
 import { openPlugins } from "./plugins/dialog";
 import { pinWhileSelecting, takeSelectionEvents, type Pager } from "./selection-guard";
+import { onSpeechChange, onSpeechError, readAloud, isSpeaking, stopReading } from "./speech";
 
 // ---------- helpers ----------
 
@@ -607,6 +608,30 @@ function leaveImmersive() {
 document.addEventListener("visibilitychange", () => {
   // Android can bring its bars back while Gloss is in the background.
   if (document.visibilityState === "visible" && isMobile && reader.view) void api.setFullscreen(true).catch(() => {});
+  applyKeepAwake();
+});
+
+// ---------- keep the screen on (a choice in the text menu) ----------
+
+let keepAwake = localStorage.getItem("keepScreenOn") === "1";
+let awake = false;
+
+/** Holds the screen on while a book is open and Gloss is in front. */
+function applyKeepAwake() {
+  const want = keepAwake && !!reader.view && document.visibilityState === "visible";
+  if (want === awake) return;
+  awake = want;
+  api.keepScreenOn(want).catch((e) => {
+    awake = false;
+    if (want) toast(errorText(e), 6000);
+  });
+}
+
+$<HTMLInputElement>("#keep-screen-on").checked = keepAwake;
+$<HTMLInputElement>("#keep-screen-on").addEventListener("change", (e) => {
+  keepAwake = (e.target as HTMLInputElement).checked;
+  localStorage.setItem("keepScreenOn", keepAwake ? "1" : "0");
+  applyKeepAwake();
 });
 
 /** Whether a panel or the text menu is open. */
@@ -666,6 +691,7 @@ function closeReader() {
   reader.view = null;
   reader.entry = null;
   reader.notes = [];
+  applyKeepAwake();
   searchState.runId++;
 }
 
@@ -694,6 +720,7 @@ async function openBook(id: string) {
   $("#view-host").append(view);
   reader.view = view;
   reader.entry = entry;
+  applyKeepAwake();
 
   view.addEventListener("create-overlay", ((e: CustomEvent<{ index: number }>) => {
     for (const { note, index } of reader.notes) {
@@ -887,6 +914,7 @@ document.querySelectorAll<HTMLButtonElement>("[data-theme]").forEach((b) =>
 const PANELS = ["#explain-panel", "#toc-panel", "#notes-panel", "#search-panel"];
 
 function showPanel(id: string) {
+  if (id !== "#explain-panel") void stopReading();
   for (const p of PANELS) $(p).hidden = p !== id;
   $("#look-menu").hidden = true;
   $("#reader").classList.add("panel-open");
@@ -900,6 +928,7 @@ function hidePanels() {
   for (const p of PANELS) $(p).hidden = true;
   $("#reader").classList.remove("panel-open");
   $("#look-menu").hidden = true;
+  void stopReading();
   explainState.runId++;
   explainState.busy = false;
 }
@@ -1038,6 +1067,7 @@ async function startExplain() {
   explainState.turns = [];
   explainState.cfi = cfi;
   explainState.chapter = chapter;
+  void stopReading();
 
   $("#explain-quote").textContent = ctx.selection;
   $("#explain-thread").innerHTML = "";
@@ -1115,6 +1145,25 @@ async function runExplain() {
   $<HTMLButtonElement>("#save-note").disabled = !explainState.turns.length;
   setFollowupEnabled(true);
 }
+
+// Read aloud: the speaker button reads the selection shown in the window.
+$("#read-aloud").addEventListener("click", async () => {
+  if (isSpeaking()) return void stopReading();
+  const text = $("#explain-quote").textContent ?? "";
+  try {
+    await readAloud(text);
+  } catch (e) {
+    toast(errorText(e), 7000);
+  }
+});
+onSpeechChange((on) => {
+  const b = $("#read-aloud");
+  b.setAttribute("aria-pressed", String(on));
+  const label = on ? "Stop reading aloud" : "Read the selection aloud";
+  b.setAttribute("aria-label", label);
+  b.title = label;
+});
+onSpeechError((message) => toast(message, 7000));
 
 function setFollowupEnabled(on: boolean) {
   $<HTMLInputElement>("#followup-input").disabled = !on;

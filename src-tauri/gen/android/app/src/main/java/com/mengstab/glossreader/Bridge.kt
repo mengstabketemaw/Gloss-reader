@@ -2,6 +2,7 @@ package com.mengstab.glossreader
 
 import android.app.Activity
 import android.content.Context
+import android.view.WindowManager
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -60,6 +61,30 @@ object Bridge {
       }
     }
   }
+
+  /** Called by Rust: keep the screen on while reading, or let it turn off. */
+  @JvmStatic
+  fun keepScreenOn(on: Boolean) {
+    val a = activity?.get() ?: return
+    a.runOnUiThread {
+      if (on) a.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+      else a.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+  }
+
+  /** Called by Rust: read `text` aloud, in place of what's being read when `flush`. */
+  @JvmStatic
+  fun speak(text: String, flush: Boolean) {
+    app?.let { Speech.speak(it, text, flush) }
+  }
+
+  /** Called by Rust: stop reading aloud. */
+  @JvmStatic
+  fun stopSpeaking() = Speech.stop()
+
+  /** Called by Rust: `1|` while reading aloud, else `0|` and why it stopped. */
+  @JvmStatic
+  fun speechState(): String = Speech.state()
 
   /** Called by Rust: `phase|percent|error` of the running update. */
   @JvmStatic

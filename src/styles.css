@@ -327,6 +327,34 @@ button.link {
   justify-content: space-between;
 }
 
+.popover .row.check {
+  padding: 4px 2px 0;
+  cursor: pointer;
+}
+
+.popover .row.check input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--accent);
+}
+
+#read-aloud svg {
+  display: block;
+}
+
+#read-aloud .when-speaking,
+#read-aloud[aria-pressed="true"] .when-idle {
+  display: none;
+}
+
+#read-aloud[aria-pressed="true"] .when-speaking {
+  display: block;
+}
+
+#read-aloud[aria-pressed="true"] {
+  color: var(--accent);
+}
+
 .popover button[aria-pressed="true"] {
   border-color: var(--accent);
   outline: 1px solid var(--accent);

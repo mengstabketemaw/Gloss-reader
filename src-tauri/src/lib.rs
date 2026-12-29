@@ -4,7 +4,9 @@ mod explain;
 mod gemini;
 mod sources;
 mod library;
+mod screen;
 mod settings;
+mod speech;
 mod sync;
 mod update;
 
@@ -36,6 +38,10 @@ pub fn run() {
             update::install_update,
             update::update_state,
             update::set_fullscreen,
+            speech::speak,
+            speech::stop_speaking,
+            speech::speech_state,
+            screen::keep_screen_on,
             sources::fetch_text,
             sources::fetch_image,
             sources::import_url,

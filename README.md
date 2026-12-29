@@ -80,6 +80,15 @@ it; synced notes come back after you set up sync again).
   - **Save as note**, with a Notes panel that jumps back to the passage.
     Saved passages are highlighted on the page; tap a highlight to see its note.
   - Asking again about the same passage reuses the earlier answer.
+  - **Read aloud**: the speaker button at the top of the explanation reads the
+    selected text out loud; tap it again (it shows a square) to stop. Closing
+    the explanation stops it too. On Android it uses the phone's own
+    text-to-speech voice. On a PC it uses espeak-ng (`sudo pacman -S
+    espeak-ng`), espeak or speech-dispatcher's `spd-say`, whichever is
+    installed.
+- **Keep screen on** (in the **Aa** menu, off at first): the screen stays on
+  while a book is open. On Linux this holds an idle lock with
+  `systemd-inhibit`, which hypridle, GNOME and KDE respect.
 
 ## How the explanation works
 
@@ -238,6 +247,7 @@ index.html, src/          the web front end (TypeScript, Vite)
   pdf.ts                  PDF pages and their selectable text (pdf.js)
   theme.ts                styles injected into book pages
   api.ts                  typed calls to the Rust commands
+  speech.ts, speech-text.ts  read aloud, and cutting text into pieces to speak
   sources/                built-in book sources: Gutenberg, Internet Archive, OPDS
   plugins/                the plugin sandbox, installing, and the Plugins dialog
 src-tauri/src/
@@ -246,7 +256,9 @@ src-tauri/src/
   explain.rs              the Claude request and streaming
   gemini.rs               the Gemini request and streaming
   sources.rs              fetching catalogs and downloading books
-  android.rs              calls into Android (updates, full screen)
+  android.rs              calls into Android (updates, full screen, speech, screen on)
+  speech.rs               read aloud: Android's text-to-speech or a PC speech program
+  screen.rs               keeping the screen on while reading
   sync.rs                 syncing positions and notes through Supabase
 supabase/gloss_sync.sql   the table and functions sync needs
 tests/e2e/                end-to-end test with a mock API
@@ -258,7 +270,7 @@ Book rendering uses [foliate-js](https://github.com/johnfactotum/foliate-js)
 ## Tests
 
 ```bash
-npm test                            # plugin sandbox
+npm test                            # plugin sandbox, update view, read-aloud text
 (cd src-tauri && cargo test)        # unit tests
 tests/e2e/run.sh                    # drives the real app (needs xvfb, webkit2gtk-driver, tauri-driver)
 tests/e2e/run_sync.sh               # two devices syncing through a mock Supabase (after run.sh)
@@ -268,7 +280,8 @@ The end-to-end test imports a sample EPUB and PDF, selects text, and checks the
 streamed explanation, a follow-up, the cache, notes and their highlights,
 search, the contents panel, themes, resuming, covers, the phone layout, the
 Settings tabs, Gemini, closing popups by tapping outside, tap-to-turn, the
-full-screen layout and adding a book from an OPDS catalog and from a plugin, against local mocks
+full-screen layout, reading aloud and keeping the screen on (with stand-ins for
+espeak-ng and systemd-inhibit) and adding a book from an OPDS catalog and from a plugin, against local mocks
 of the Claude and Gemini APIs and an OPDS catalog.
 
 ## Next ideas

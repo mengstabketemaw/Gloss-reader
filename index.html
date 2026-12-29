@@ -119,6 +119,10 @@
           <button data-theme="sepia">Sepia</button>
           <button data-theme="dark">Dark</button>
         </div>
+        <label class="row check">
+          <span>Keep screen on</span>
+          <input id="keep-screen-on" type="checkbox" />
+        </label>
       </div>
       <div id="view-host" class="view-host"></div>
       <footer class="bar footer">
@@ -134,6 +138,10 @@
         <div class="panel-head">
           <strong>Explanation</strong>
           <div class="spacer"></div>
+          <button id="read-aloud" class="icon" title="Read the selection aloud" aria-label="Read the selection aloud" aria-pressed="false">
+            <svg class="when-idle" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M3 9v6h4l5 4V5L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>
+            <svg class="when-speaking" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor"/></svg>
+          </button>
           <button id="explain-close" class="icon" aria-label="Close">✕</button>
         </div>
         <blockquote id="explain-quote" class="quote"></blockquote>

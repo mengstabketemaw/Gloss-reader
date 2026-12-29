@@ -179,3 +179,6 @@ export async function remoteImage(url: string, hosts?: string[]): Promise<string
 
 /** Android: hides or shows the status and navigation bars. */
 export const setFullscreen = (on: boolean) => invoke<void>("set_fullscreen", { on });
+
+/** Keeps the screen on (Android, and Linux through systemd-inhibit), or lets it turn off. */
+export const keepScreenOn = (on: boolean) => invoke<void>("keep_screen_on", { on });
