@@ -960,3 +960,8 @@ body.mobile .desktop-only {
 #plugins-close {
   margin-left: auto;
 }
+
+/* The update offer inside Settings > About sits in the panel's own padding. */
+.tab-panel .update-banner {
+  margin: 0;
+}

@@ -9,6 +9,7 @@ import type { BookEntry, ExplainRequest, Note, Turn } from "./api";
 import { contextOf } from "./context";
 import { readerCSS, type Theme } from "./theme";
 import { checkForUpdate, currentVersion, installUpdate, isAndroid, onUpdateChange, update } from "./update";
+import { updateView } from "./update-view";
 import { addCatalog, allSources, removeCatalog, type BookResult, type BookSource } from "./sources";
 import { openPlugins } from "./plugins/dialog";
 import { pinWhileSelecting, takeSelectionEvents, type Pager } from "./selection-guard";
@@ -1433,43 +1434,27 @@ $("#catalog-form").addEventListener("submit", (e) => {
 // ---------- updates (Android) ----------
 
 function showUpdate() {
-  const banner = $("#update-banner");
-  const text = $("#update-text");
-  const button = $<HTMLButtonElement>("#update-install");
-  banner.hidden = !update.url;
-  button.hidden = false;
-  button.disabled = false;
-  button.textContent = "Install";
-  if (update.error && update.phase === "failed") {
-    text.textContent = update.error;
-    button.textContent = "Try again";
-  } else if (update.phase === "downloading") {
-    text.textContent = `Downloading Gloss ${update.latest}… ${update.percent}%`;
-    button.disabled = true;
-  } else if (update.phase === "permission") {
-    text.textContent = "Allow installs from Gloss in the screen that opened, then tap Install again.";
-  } else if (update.phase === "installing") {
-    text.textContent = `Confirm the install of Gloss ${update.latest} in Android's installer.`;
-  } else {
-    text.textContent = `Gloss ${update.latest} is ready to install.`;
+  const view = updateView(update, isAndroid);
+  // The offer shows in the library's banner and in Settings > About.
+  $("#update-banner").hidden = !view.offer;
+  $("#update-text").textContent = view.text;
+  $("#about-update").hidden = !view.offer;
+  $("#about-update-text").textContent = view.text;
+  for (const id of ["#update-install", "#about-install"]) {
+    const button = $<HTMLButtonElement>(id);
+    button.textContent = view.button;
+    button.disabled = view.busy;
   }
   const checkBtn = $<HTMLButtonElement>("#check-update");
   checkBtn.hidden = !isAndroid;
   checkBtn.disabled = update.checking;
   checkBtn.textContent = update.checking ? "Checking…" : "Check for updates";
-  const version = $("#app-version");
-  version.textContent = update.current ? `Gloss ${update.current}` : "";
-  if (isAndroid && update.checkedAt && !update.checking) {
-    version.textContent += update.error
-      ? ` · ${update.error}`
-      : update.url
-        ? ` · ${update.latest} is available`
-        : " · up to date";
-  }
+  $("#app-version").textContent = view.version;
 }
 
 onUpdateChange(showUpdate);
 $("#update-install").addEventListener("click", () => void installUpdate());
+$("#about-install").addEventListener("click", () => void installUpdate());
 $("#check-update").addEventListener("click", () => void checkForUpdate(true));
 void currentVersion().then(showUpdate);
 if (isAndroid) {

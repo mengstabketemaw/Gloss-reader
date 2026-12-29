@@ -5,17 +5,20 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
+import type { UpdateState } from "./update-view";
 
 const REPO = "mengstabketemaw/Gloss-reader";
 const EVERY_MS = 6 * 3600_000;
 
 export const isAndroid = /android/i.test(navigator.userAgent);
 
-export const update = {
+export const update: UpdateState = {
   current: "",
   latest: "",
   /** The APK's download address, when the latest release is newer. */
   url: "",
+  /** The latest release is newer but its APK isn't attached yet. */
+  pending: false,
   checkedAt: 0,
   checking: false,
   /** idle | downloading | permission | installing | failed */
@@ -59,15 +62,17 @@ export async function checkForUpdate(force = false) {
     if (r.status === 404) {
       update.latest = "";
       update.url = "";
+      update.pending = false;
     } else if (!r.ok) {
       throw new Error(`GitHub answered ${r.status}`);
     } else {
       const rel = await r.json();
       const latest = String(rel.tag_name ?? "").replace(/^v/, "");
       const apk = (rel.assets ?? []).find((a: { name: string }) => a.name.endsWith(".apk"));
+      const newer = !!latest && compareVersions(latest, update.current) > 0;
       update.latest = latest;
-      update.url =
-        latest && apk && compareVersions(latest, update.current) > 0 ? apk.browser_download_url : "";
+      update.url = newer && apk ? apk.browser_download_url : "";
+      update.pending = newer && !apk;
     }
     update.checkedAt = Date.now();
   } catch (e) {
