@@ -11,6 +11,7 @@ import { readerCSS, type Theme } from "./theme";
 import { checkForUpdate, currentVersion, installUpdate, isAndroid, onUpdateChange, update } from "./update";
 import { addCatalog, allSources, removeCatalog, type BookResult, type BookSource } from "./sources";
 import { openPlugins } from "./plugins/dialog";
+import { pinWhileSelecting, takeSelectionEvents, type Pager } from "./selection-guard";
 
 // ---------- helpers ----------
 
@@ -538,7 +539,12 @@ interface FoliateView extends HTMLElement {
     dir?: string;
     getCover?(): Promise<Blob | null>;
   };
-  renderer: HTMLElement & { setStyles?(css: string): void; next(): Promise<void> };
+  renderer: HTMLElement & {
+    setStyles?(css: string): void;
+    next(): Promise<void>;
+    containerPosition?: number;
+    getContents?(): { doc?: Document }[];
+  };
   lastLocation: { cfi?: string; fraction?: number; tocItem?: { label?: string; href?: string } } | null;
 }
 
@@ -731,6 +737,15 @@ async function openBook(id: string) {
   view.addEventListener("load", onSectionLoad as EventListener);
   view.addEventListener("relocate", onRelocate as EventListener);
   view.renderer.setAttribute("flow", "paginated");
+  const pager = view.renderer;
+  if (typeof pager.containerPosition === "number") {
+    pinWhileSelecting(pager as unknown as Pager, () =>
+      (pager.getContents?.() ?? []).some(({ doc }) => {
+        const sel = doc?.getSelection();
+        return !!sel && !sel.isCollapsed;
+      }),
+    );
+  }
   view.renderer.setAttribute("max-inline-size", "720px");
   applyLook();
   buildToc(view.book.toc ?? []);
@@ -773,16 +788,22 @@ function onSectionLoad(e: CustomEvent<{ doc: Document; index: number }>) {
       else if (isMobile) setChrome($("#reader").classList.contains("chrome-hidden"));
     }, 0);
   });
-  doc.addEventListener("selectionchange", () => {
-    const sel = doc.getSelection();
-    if (sel && !sel.isCollapsed && sel.rangeCount && sel.toString().trim()) {
-      reader.selected = { range: sel.getRangeAt(0).cloneRange(), index };
-      $("#explain-button").hidden = false;
-    } else if (reader.selected && reader.selected.range.startContainer.ownerDocument === doc) {
-      reader.selected = null;
-      $("#explain-button").hidden = true;
-    }
-  });
+  // On a touch screen this also stops foliate-js turning pages while the
+  // selection handles are dragged near the edge of the page.
+  takeSelectionEvents(
+    doc,
+    () => {
+      const sel = doc.getSelection();
+      if (sel && !sel.isCollapsed && sel.rangeCount && sel.toString().trim()) {
+        reader.selected = { range: sel.getRangeAt(0).cloneRange(), index };
+        $("#explain-button").hidden = false;
+      } else if (reader.selected && reader.selected.range.startContainer.ownerDocument === doc) {
+        reader.selected = null;
+        $("#explain-button").hidden = true;
+      }
+    },
+    isMobile,
+  );
 }
 
 function onRelocate(e: CustomEvent<{ fraction: number; cfi: string; tocItem?: { label?: string; href?: string } }>) {
