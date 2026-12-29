@@ -1246,7 +1246,7 @@ dependencies = [
 
 [[package]]
 name = "gloss-reader"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "anthropic",
  "futures-util",
