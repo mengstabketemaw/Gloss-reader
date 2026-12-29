@@ -7,6 +7,9 @@
 #
 # Needs a clean tree on main, `gh` signed in, and the signing secrets set on
 # the repo (see the README). Every release must be signed with the same key.
+#
+# If the version bump is already on main, the "Release button" workflow in the
+# Actions tab publishes it instead, with no local tools.
 set -euo pipefail
 die() { echo "release: $*" >&2; exit 1; }
 

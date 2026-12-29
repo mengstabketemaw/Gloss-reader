@@ -1,18 +1,25 @@
 name: Release
 
-# Builds the signed APK and the AppImage for a GitHub Release when the release
-# is published (scripts/release.sh does that), and attaches them to it.
+# Builds the signed APK and the AppImage for a GitHub Release and attaches them
+# to it. It runs when a release is published by hand (scripts/release.sh does
+# that), and the Release button workflow calls it after making the release.
 # Phones running Gloss find the release and offer to install it.
 
 on:
   release:
     types: [published]
+  workflow_call:
+    inputs:
+      tag:
+        description: The release's tag, such as v0.3.1
+        required: true
+        type: string
 
 permissions:
   contents: write
 
 env:
-  TAG: ${{ github.event.release.tag_name }}
+  TAG: ${{ inputs.tag || github.event.release.tag_name }}
 
 jobs:
   check:
@@ -21,7 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.event.release.tag_name }}
+          ref: ${{ inputs.tag || github.event.release.tag_name }}
       - name: Check the tag matches the app version
         run: |
           version=$(node -p "require('./src-tauri/tauri.conf.json').version")
@@ -37,7 +44,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.event.release.tag_name }}
+          ref: ${{ inputs.tag || github.event.release.tag_name }}
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -83,7 +90,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.event.release.tag_name }}
+          ref: ${{ inputs.tag || github.event.release.tag_name }}
       - name: Install system libraries
         run: |
           sudo apt-get update
