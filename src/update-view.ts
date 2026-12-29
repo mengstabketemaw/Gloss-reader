@@ -13,7 +13,18 @@ export interface UpdateState {
   /** idle | downloading | permission | installing | failed */
   phase: string;
   percent: number;
+  /** Bytes downloaded so far, and the APK's size (0 when not known yet). */
+  done: number;
+  total: number;
   error: string;
+}
+
+const mb = (bytes: number) => (bytes / 1_048_576).toFixed(1);
+
+/** "12.3 of 34.7 MB", so slow progress still shows it's moving. */
+export function downloadProgress(done: number, total: number): string {
+  if (total > 0) return `${mb(done)} of ${mb(total)} MB`;
+  return done > 0 ? `${mb(done)} MB` : "starting";
 }
 
 export interface UpdateView {
@@ -36,7 +47,7 @@ export function updateView(u: UpdateState, android: boolean): UpdateView {
     text = u.error;
     button = "Try again";
   } else if (u.phase === "downloading") {
-    text = `Downloading Gloss ${u.latest}… ${u.percent}%`;
+    text = `Downloading Gloss ${u.latest}… ${downloadProgress(u.done, u.total)}`;
     button = "Downloading…";
     busy = true;
   } else if (u.phase === "permission") {

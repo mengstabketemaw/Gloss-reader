@@ -34,12 +34,27 @@ pub fn set_fullscreen(on: bool) -> Result<(), String> {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Debug, PartialEq)]
 pub struct UpdateState {
     /// idle | downloading | permission | installing | failed
     phase: String,
     percent: u8,
+    /// Bytes downloaded so far, and the APK's size when known.
+    done: u64,
+    total: u64,
     error: String,
+}
+
+/// Reads the Android side's `phase|percent|done|total|error`.
+fn parse_state(raw: &str) -> UpdateState {
+    let mut it = raw.splitn(5, '|');
+    UpdateState {
+        phase: it.next().filter(|p| !p.is_empty()).unwrap_or("idle").to_string(),
+        percent: it.next().and_then(|p| p.parse().ok()).unwrap_or(0),
+        done: it.next().and_then(|p| p.parse().ok()).unwrap_or(0),
+        total: it.next().and_then(|p| p.parse().ok()).unwrap_or(0),
+        error: it.next().unwrap_or("").to_string(),
+    }
 }
 
 #[tauri::command]
@@ -47,18 +62,22 @@ pub fn update_state() -> Result<UpdateState, String> {
     #[cfg(target_os = "android")]
     let raw = crate::android::update_state()?;
     #[cfg(not(target_os = "android"))]
-    let raw = String::from("idle|0|");
-    let mut it = raw.splitn(3, '|');
-    Ok(UpdateState {
-        phase: it.next().unwrap_or("idle").to_string(),
-        percent: it.next().and_then(|p| p.parse().ok()).unwrap_or(0),
-        error: it.next().unwrap_or("").to_string(),
-    })
+    let raw = String::from("idle|0|0|0|");
+    Ok(parse_state(&raw))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::allowed;
+    use super::{allowed, parse_state};
+
+    #[test]
+    fn reads_the_download_progress() {
+        let s = parse_state("downloading|42|15000000|36354831|");
+        assert_eq!((s.phase.as_str(), s.percent, s.done, s.total), ("downloading", 42, 15000000, 36354831));
+        let f = parse_state("failed|12|0|0|the download kept stopping (timeout). Check|it");
+        assert_eq!(f.error, "the download kept stopping (timeout). Check|it");
+        assert_eq!(parse_state("").phase, "idle");
+    }
 
     #[test]
     fn only_this_repos_release_apks() {

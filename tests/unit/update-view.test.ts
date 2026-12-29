@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { updateView, type UpdateState } from "../../src/update-view.ts";
+import { downloadProgress, updateView, type UpdateState } from "../../src/update-view.ts";
 
 const state = (over: Partial<UpdateState> = {}): UpdateState => ({
   current: "0.3.0",
@@ -11,6 +11,8 @@ const state = (over: Partial<UpdateState> = {}): UpdateState => ({
   checking: false,
   phase: "idle",
   percent: 0,
+  done: 0,
+  total: 0,
   error: "",
   ...over,
 });
@@ -37,8 +39,8 @@ test("a release whose APK isn't attached yet isn't called up to date", () => {
 });
 
 test("download progress, permission and installer steps", () => {
-  const dl = updateView(state({ phase: "downloading", percent: 42 }), true);
-  assert.equal(dl.text, "Downloading Gloss 0.3.1… 42%");
+  const dl = updateView(state({ phase: "downloading", percent: 42, done: 15_000_000, total: 36_354_831 }), true);
+  assert.equal(dl.text, "Downloading Gloss 0.3.1… 14.3 of 34.7 MB");
   assert.equal(dl.busy, true);
   assert.equal(updateView(state({ phase: "permission" }), true).button, "Install");
   assert.equal(updateView(state({ phase: "installing" }), true).button, "Install again");
@@ -58,4 +60,10 @@ test("on a computer only the version shows", () => {
   const v = updateView(state(), false);
   assert.equal(v.offer, false);
   assert.equal(v.version, "Gloss 0.3.0");
+});
+
+test("download progress in megabytes", () => {
+  assert.equal(downloadProgress(0, 0), "starting");
+  assert.equal(downloadProgress(524_288, 0), "0.5 MB");
+  assert.equal(downloadProgress(36_354_831, 36_354_831), "34.7 of 34.7 MB");
 });

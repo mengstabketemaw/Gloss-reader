@@ -24,6 +24,8 @@ export const update: UpdateState = {
   /** idle | downloading | permission | installing | failed */
   phase: "idle",
   percent: 0,
+  done: 0,
+  total: 0,
   error: "",
 };
 
@@ -85,6 +87,9 @@ export async function checkForUpdate(force = false) {
 
 let poll: number | undefined;
 
+/** Polls that may fail in a row before the screen says it lost track. */
+const MISSES = 10;
+
 export async function installUpdate() {
   if (!update.url) return;
   update.error = "";
@@ -92,22 +97,36 @@ export async function installUpdate() {
     await invoke("install_update", { url: update.url });
   } catch (e) {
     update.error = String(e);
+    update.phase = "failed";
     changed();
     return;
   }
   update.phase = "downloading";
   update.percent = 0;
+  update.done = 0;
+  update.total = 0;
   changed();
   clearInterval(poll);
+  let misses = 0;
   poll = window.setInterval(async () => {
     try {
-      const s = await invoke<{ phase: string; percent: number; error: string }>("update_state");
+      const s = await invoke<{ phase: string; percent: number; done: number; total: number; error: string }>(
+        "update_state",
+      );
+      misses = 0;
       update.phase = s.phase;
       update.percent = s.percent;
+      update.done = s.done;
+      update.total = s.total;
       if (s.phase === "failed") update.error = `The update failed: ${s.error}`;
       if (s.phase !== "downloading") clearInterval(poll);
-    } catch {
+    } catch (e) {
+      // One missed poll used to stop the screen for good, leaving it on
+      // "Downloading" while the download carried on or had already failed.
+      if (++misses < MISSES) return;
       clearInterval(poll);
+      update.phase = "failed";
+      update.error = `Lost track of the download: ${e instanceof Error ? e.message : String(e)}`;
     }
     changed();
   }, 400);
