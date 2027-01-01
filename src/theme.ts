@@ -27,10 +27,15 @@ export function readerCSS(theme: Theme, fontScale: number): string {
     ::selection { background: ${c.selection}; }
     p, li, blockquote, dd {
       line-height: 1.55;
-      hyphens: auto;
-      -webkit-hyphens: auto;
       widows: 2;
       orphans: 2;
+    }
+    /* Whole words only: a word that doesn't fit moves to the next line
+       instead of being split with a hyphen, even where the book asks for
+       hyphenation or has soft hyphens in its words. */
+    html, body, body * {
+      hyphens: none !important;
+      -webkit-hyphens: none !important;
     }
     pre { white-space: pre-wrap !important; }
     img, svg { max-width: 100%; height: auto; }
